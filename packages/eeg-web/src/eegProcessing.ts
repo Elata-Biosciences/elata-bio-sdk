@@ -88,6 +88,7 @@ function normalizeDetrend(
 	return {
 		mode: detrendOptions.mode ?? "highpass",
 		cutoff_hz: detrendOptions.cutoffHz ?? 0.5,
+		// biome-ignore lint/suspicious/noApproximativeNumericConstant: 0.707 is the documented default Q; keep the exact value sent to WASM
 		q: detrendOptions.qualityFactor ?? 0.707,
 	};
 }

@@ -14,6 +14,7 @@ module.exports = {
 			instance.__wbg_ptr = 1;
 			instance.sampleRate = sampleRate;
 			instance.windowSec = windowSec;
+			// biome-ignore lint/correctness/noConstructorReturn: the mock deliberately returns an RppgPipeline instance
 			return instance;
 		}
 		push_sample(timestampMs, intensity) {
