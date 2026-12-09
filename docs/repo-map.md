@@ -79,8 +79,9 @@ no backend or wallet access and talk to the parent frame over `postMessage`:
 
 - `app-metrics` — per-user metrics storage (app entry plus a `./host` entry for
   the embedding appstore)
-- `app-payments` — in-app purchases and entitlement reads; the parent owns all
-  payment UI and settlement
+- `app-payments` — in-app purchases, top-ups and entitlement reads (payments
+  protocol v2, `elata:pay:*`); the parent owns all payment UI and settlement.
+  A `./mock` entry provides an in-memory host for tests
 - `app-state` — per-user, per-app key-value storage for save games, settings,
   and small JSON blobs
 
