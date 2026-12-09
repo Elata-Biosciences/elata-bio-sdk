@@ -31,6 +31,16 @@ const rppgWebVersion = JSON.parse(
 const ppgWebVersion = JSON.parse(
 	readFileSync(join(__dirname, "..", "ppg-web", "package.json"), "utf8"),
 ).version;
+const appMetricsVersion = JSON.parse(
+	readFileSync(join(__dirname, "..", "app-metrics", "package.json"), "utf8"),
+).version;
+
+// Run pnpm through corepack at the repo's pinned version. Scaffolded apps have
+// no packageManager field, so a bare `corepack pnpm` would fetch whatever pnpm
+// is latest, which older corepack releases can't always launch.
+const repoPnpm = JSON.parse(
+	readFileSync(join(__dirname, "..", "..", "package.json"), "utf8"),
+).packageManager;
 
 function runCli(args, cwd) {
 	return spawnSync(process.execPath, [CLI, ...args], {
@@ -46,9 +56,9 @@ function runCommand(cmd, args, cwd, timeoutMs = 5 * 60_000) {
 			? process.platform === "win32"
 				? {
 						cmd: "cmd.exe",
-						args: ["/d", "/s", "/c", ["corepack", "pnpm", ...args].join(" ")],
+						args: ["/d", "/s", "/c", ["corepack", repoPnpm, ...args].join(" ")],
 					}
-				: { cmd: "corepack", args: ["pnpm", ...args] }
+				: { cmd: "corepack", args: [repoPnpm, ...args] }
 			: { cmd, args };
 
 	const result = spawnSync(resolved.cmd, resolved.args, {
@@ -90,6 +100,10 @@ test("ships fallback SDK versions that match the repo package versions", () => {
 	assert.equal(scaffolderPackage.elataSdkVersions.eegWebBle, eegWebBleVersion);
 	assert.equal(scaffolderPackage.elataSdkVersions.rppgWeb, rppgWebVersion);
 	assert.equal(scaffolderPackage.elataSdkVersions.ppgWeb, ppgWebVersion);
+	assert.equal(
+		scaffolderPackage.elataSdkVersions.appMetrics,
+		appMetricsVersion,
+	);
 });
 
 test("scaffolds the default template", () => {
@@ -120,8 +134,8 @@ test("scaffolds the default template", () => {
 		assert.match(app, /rppg_wasm_bg\.wasm\?url/);
 		assert.match(app, /wasmJsUrl: rppgWasmJsUrl/);
 		assert.match(app, /wasmBinaryUrl: rppgWasmBinaryUrl/);
-		assert.match(viteEnv, /declare module '\*\.js\?url'/);
-		assert.match(viteEnv, /declare module '\*\.wasm\?url'/);
+		assert.match(viteEnv, /declare module ["']\*\.js\?url["']/);
+		assert.match(viteEnv, /declare module ["']\*\.wasm\?url["']/);
 		assert.doesNotMatch(pkg, /postinstall/);
 		assert.doesNotMatch(app, /from '\/pkg\/rppg_wasm\.js'/);
 	} finally {
@@ -398,6 +412,32 @@ test("rppg template uses Vite URL assets instead of public pkg imports", () => {
 		assert.match(viteEnv, /reference types="vite\/client"/);
 	} finally {
 		rmSync(tmp, { recursive: true, force: true });
+	}
+});
+
+test("templates target ES2022 instead of vite-plugin-top-level-await", () => {
+	for (const templateName of [
+		"rppg-demo",
+		"eeg-demo",
+		"eeg-ble",
+		"ppg-demo",
+		"pulse-game",
+	]) {
+		const templateDir = join(__dirname, "templates", templateName);
+		const viteConfig = readFileSync(
+			join(templateDir, "vite.config.ts"),
+			"utf8",
+		);
+		const templatePackage = JSON.parse(
+			readFileSync(join(templateDir, "package.json"), "utf8"),
+		);
+		assert.match(viteConfig, /target: "es2022"/, templateName);
+		assert.doesNotMatch(viteConfig, /top-level-await/, templateName);
+		assert.equal(
+			templatePackage.devDependencies?.["vite-plugin-top-level-await"],
+			undefined,
+			templateName,
+		);
 	}
 });
 

@@ -1,10 +1,9 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import wasm from "vite-plugin-wasm";
-import topLevelAwait from "vite-plugin-top-level-await";
 
 export default defineConfig({
-	plugins: [react(), wasm(), topLevelAwait()],
+	plugins: [react(), wasm()],
 	optimizeDeps: {
 		exclude: [
 			"@elata-biosciences/ppg-web",
@@ -12,5 +11,9 @@ export default defineConfig({
 			"@elata-biosciences/eeg-web-ble",
 			"@elata-biosciences/rppg-web",
 		],
+	},
+	build: {
+		// The WASM glue uses top-level await, which needs an ES2022 target.
+		target: "es2022",
 	},
 });
