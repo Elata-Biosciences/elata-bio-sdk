@@ -86,19 +86,24 @@ be null — no error is thrown.** Two approaches to fix it:
 **Option A — vite-plugin-wasm (recommended)**
 
 ```bash
-npm install -D vite-plugin-wasm vite-plugin-top-level-await
+npm install -D vite-plugin-wasm
 ```
 
 ```ts
 // vite.config.ts
 import { defineConfig } from "vite";
 import wasm from "vite-plugin-wasm";
-import topLevelAwait from "vite-plugin-top-level-await";
 
 export default defineConfig({
-  plugins: [wasm(), topLevelAwait()],
+  plugins: [wasm()],
+  // The WASM glue uses top-level await, which needs an ES2022 target.
+  build: { target: "es2022" },
 });
 ```
+
+Avoid `vite-plugin-top-level-await` with `@swc/core` 1.16 or later: production
+builds fail with `missing field 'type'`. An ES2022 build target makes it
+unnecessary.
 
 Then import the WASM JS bundle statically and pass it as `wasmImporter`:
 

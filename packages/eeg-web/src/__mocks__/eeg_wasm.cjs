@@ -14,6 +14,7 @@ module.exports = {
 			instance.__wbg_ptr = 1;
 			instance.sampleRate = sampleRate;
 			instance.windowSec = windowSec;
+			// biome-ignore lint/correctness/noConstructorReturn: the mock deliberately returns an RppgPipeline instance
 			return instance;
 		}
 		push_sample(timestampMs, intensity) {
@@ -49,7 +50,9 @@ module.exports = {
 		notch_frequencies_hz() {
 			const mainsHz = this.config.notch?.mains_hz;
 			if (!mainsHz) return [];
-			return (this.config.notch?.harmonics || [1, 2]).map((harmonic) => harmonic * mainsHz);
+			return (this.config.notch?.harmonics || [1, 2]).map(
+				(harmonic) => harmonic * mainsHz,
+			);
 		}
 		free() {}
 	},

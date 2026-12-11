@@ -137,15 +137,14 @@ jobs:
 
   web-tests:
     name: Run all web package tests
-    runs-on: ubuntu-latest
+    # Pinned: Playwright cannot install browsers on newer ubuntu-latest images.
+    runs-on: ubuntu-24.04
     needs: build-wasm
     steps:
       - uses: actions/checkout@v4
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
-        with:
-          version: 10.31.0
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -183,8 +182,6 @@ jobs:
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
-        with:
-          version: 10.31.0
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -215,6 +212,9 @@ jobs:
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Build biosignal-analytics WASM
+        run: pnpm --dir packages/biosignal-analytics run build:wasm
+
       - name: Build all packages
         run: pnpm build
 
@@ -236,8 +236,6 @@ jobs:
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
-        with:
-          version: 10.31.0
 
       - name: Setup Node
         uses: actions/setup-node@v4
