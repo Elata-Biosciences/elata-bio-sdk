@@ -221,6 +221,15 @@ try {
 		"import { MCD_WAVEFORM_MODEL_MANIFEST_V1 } from '@elata-biosciences/rppg-models-web';\n\nexport default function App() {\n  return <main>Waveform model {MCD_WAVEFORM_MODEL_MANIFEST_V1.status}</main>;\n}\n",
 	);
 
+	// rppg-models-web depends on rppg-web by exact version, so without an
+	// override pnpm installs the published rppg-web next to the local tarball.
+	const modelsPkgPath = path.join(rppgModelsApp, "package.json");
+	const modelsPkg = JSON.parse(readFileSync(modelsPkgPath, "utf8"));
+	modelsPkg.pnpm = {
+		overrides: { "@elata-biosciences/rppg-web": tarballs.rppgWeb },
+	};
+	writeFileSync(modelsPkgPath, `${JSON.stringify(modelsPkg, null, 2)}\n`);
+
 	for (const appDir of [eegApp, bleApp, rppgApp, rppgModelsApp]) {
 		run("pnpm", ["install"], appDir);
 		run("pnpm", ["run", "build"], appDir);
