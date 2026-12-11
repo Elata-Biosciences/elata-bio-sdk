@@ -2448,6 +2448,13 @@ case "$cmd" in
             test_summaries+=("$(summarize_jest_log "eeg-web-ble Jest suite" "$eeg_ble_log")")
         fi
 
+        if [[ -d "packages/app-sdk" ]]; then
+            print_test_section "RUNS  app-sdk layering + Jest"
+            app_sdk_log="$(create_test_log)"
+            run_test_command "$app_sdk_log" run_pkg_script "packages/app-sdk" "test"
+            test_summaries+=("$(summarize_node_test_log "app-sdk layering checks" "$app_sdk_log")")
+        fi
+
         if [[ "${RUN_E2E:-0}" == "1" ]]; then
             print_test_section "RUNS  rppg-web Playwright e2e"
             run_pkg_script "packages/rppg-web" "ci:e2e"

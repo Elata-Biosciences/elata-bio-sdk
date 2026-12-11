@@ -49,6 +49,7 @@ docs.
 - `packages/app-state`: per-user, per-app key-value storage for sandboxed appstore apps
 - `packages/biosignal-session`: local-first biosignal session recording — contracts, MessagePort wire protocol, Arrow IPC chunk encoding
 - `packages/biosignal-analytics`: local analytics over recorded biosignals — metric registry, WASM EEG window features, HRV/statistics, headline scores
+- `packages/app-sdk`: L0 data layer for Elata platform apps (private until the first prerelease); see `packages/app-sdk/README.md`
 - `packages/create-elata-demo`: published scaffolder for demo apps
 - `eeg-demo/`: in-repo EEG browser demo
 - `ios-demo/`, `android-demo/`: native demos
