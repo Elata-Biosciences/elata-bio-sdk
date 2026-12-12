@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { spawn, execFileSync, ChildProcess } from 'child_process';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
+import { waitForPort } from './waitForPort';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -31,7 +32,8 @@ let server: ChildProcess | null = null;
 
 test.beforeEach(async () => {
   server = startServer();
-  await new Promise((resolve) => setTimeout(resolve, 800));
+  // wait until the server accepts connections (npx may need to fetch http-server first)
+  await waitForPort(8081);
 });
 
 test.afterEach(async () => {
