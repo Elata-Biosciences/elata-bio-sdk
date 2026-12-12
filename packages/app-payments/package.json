@@ -29,7 +29,7 @@
 			"import": "./dist/mock.js"
 		}
 	},
-	"files": ["dist", "README.md", "MIGRATION.md", "CHANGELOG.md"],
+	"files": ["dist", "README.md"],
 	"publishConfig": {
 		"access": "public"
 	},
