@@ -285,6 +285,47 @@ describe("parseContactlessMessage", () => {
 		expect(parseContactlessMessage({ proto: P, type: "reading", seq: 9, tMs: 0 })).toBeNull();
 	});
 
+	it("reads only plain data as a reading observation", () => {
+		const base = { proto: P, type: "reading", seq: 1, tMs: 0 };
+		const ok = [
+			{},
+			[],
+			"x",
+			3,
+			true,
+			null,
+			{ a: [1, "b", null, { c: false }] },
+			Object.assign(Object.create(null), { a: 1 }),
+		];
+		for (const observation of ok) {
+			expect(parseContactlessMessage({ ...base, observation })).not.toBeNull();
+		}
+		class Boxed {
+			x = 1;
+		}
+		let deep: unknown = 1;
+		for (let i = 0; i < 20; i++) deep = [deep];
+		const cyclic: Record<string, unknown> = {};
+		cyclic.self = cyclic;
+		const bad = [
+			Number.NaN,
+			Number.POSITIVE_INFINITY,
+			undefined,
+			() => 1,
+			Symbol("s"),
+			BigInt(1),
+			new Boxed(),
+			new Date(0),
+			new Map(),
+			{ when: new Date(0) },
+			deep,
+			cyclic,
+		];
+		for (const observation of bad) {
+			expect(parseContactlessMessage({ ...base, observation })).toBeNull();
+		}
+	});
+
 	it("ignores unknown message types, other protocols and non-objects", () => {
 		expect(parseContactlessMessage({ proto: P, type: "from_the_future", seq: 1 })).toBeNull();
 		expect(parseContactlessMessage({ proto: "other/1", type: "live" })).toBeNull();
@@ -389,6 +430,7 @@ describe("per-port message types", () => {
 	});
 
 	it("never reads binary or sample-like payloads on any port", () => {
+		const reading = { proto: P, type: "reading", seq: 1, tMs: 0 };
 		for (const port of ["camera", "microphone"] as const) {
 			const bad = [
 				{ ...features("audio.event_topk"), data: new Float32Array(2) },
@@ -396,6 +438,11 @@ describe("per-port message types", () => {
 				{ ...features("audio.event_topk"), data: ["a", "b"] },
 				{ ...metric, value: new ArrayBuffer(8) },
 				{ ...metric, value: { samples: [1, 2, 3] } },
+				{ ...reading, observation: new ArrayBuffer(8) },
+				{ ...reading, observation: new Float32Array(4) },
+				{ ...reading, observation: { samples: new Float32Array(3) } },
+				{ ...reading, observation: new DataView(new ArrayBuffer(2)) },
+				{ ...reading, observation: [new Uint8Array([1])] },
 			];
 			for (const msg of bad) {
 				expect(parseContactlessMessage(msg, port)).toBeNull();
