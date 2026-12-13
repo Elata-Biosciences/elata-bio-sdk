@@ -87,6 +87,14 @@ no backend or wallet access and talk to the parent frame over `postMessage`:
 Use these when writing or hosting a sandboxed appstore app, never for direct
 device access.
 
+### `packages/camerakit`
+
+The **client for the host-owned camera and microphone port**. The host owns the
+sensors; an app gets typed plain-data messages (`live`, `beat`, `metric`,
+`features`, `reading`, ...) over a `MessagePort`, never frames or audio. It has
+a tolerant parser and catalog types, and imports nothing from the engine, DOM,
+camera or Bluetooth code. Not registered as a release target yet.
+
 ### `packages/biosignal-session`
 
 Owns local-first biosignal **recording**:

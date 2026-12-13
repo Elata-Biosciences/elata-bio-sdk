@@ -1,0 +1,139 @@
+/**
+ * Types and a tolerant reader for the catalog the host serves with
+ * `catalog.list`. The catalog is the only source of metric ids, labels and
+ * feature kinds: this package holds no metric id list, so a new metric needs
+ * no release of the client.
+ */
+
+/** Largest page the host serves. Ask for less; the host may return fewer. */
+export const MAX_CATALOG_LIMIT = 500;
+
+export interface CatalogMetric {
+	id: string;
+	version: number;
+	unit: string;
+	group: string;
+	measurementClass?: string;
+	evidenceBasis?: string;
+	status?: string;
+	claimLevel?: string;
+	finding?: string;
+	labels?: string[];
+}
+
+export interface CatalogFeature {
+	kind: string;
+	kindVersion: number;
+	group: string;
+	/** Dimensions of one frame of values, for example `[52]` or `[33, 4]`. */
+	shape: number[];
+	labels?: string[];
+}
+
+export interface CatalogRequest {
+	limit?: number;
+	cursor?: string;
+}
+
+export interface CatalogPage {
+	metrics: CatalogMetric[];
+	features: CatalogFeature[];
+	/** Present when more entries remain; pass it back as `cursor`. */
+	nextCursor?: string;
+}
+
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj =>
+	typeof v === "object" && v !== null && !Array.isArray(v);
+const nonEmpty = (v: unknown): v is string =>
+	typeof v === "string" && v.length > 0;
+const version = (v: unknown): v is number =>
+	typeof v === "number" && Number.isInteger(v) && v >= 1;
+
+function optString(raw: Obj, key: string): string | undefined {
+	return nonEmpty(raw[key]) ? (raw[key] as string) : undefined;
+}
+function readLabels(v: unknown): string[] | undefined {
+	return Array.isArray(v) && v.every(nonEmpty) ? v.slice() : undefined;
+}
+
+export function readCatalogMetric(v: unknown): CatalogMetric | null {
+	if (
+		!isObj(v) ||
+		!nonEmpty(v.id) ||
+		!version(v.version) ||
+		typeof v.unit !== "string" ||
+		!nonEmpty(v.group)
+	) {
+		return null;
+	}
+	const out: CatalogMetric = {
+		id: v.id,
+		version: v.version,
+		unit: v.unit,
+		group: v.group,
+	};
+	for (const key of [
+		"measurementClass",
+		"evidenceBasis",
+		"status",
+		"claimLevel",
+		"finding",
+	] as const) {
+		const s = optString(v, key);
+		if (s !== undefined) out[key] = s;
+	}
+	const labels = readLabels(v.labels);
+	if (labels) out.labels = labels;
+	return out;
+}
+
+export function readCatalogFeature(v: unknown): CatalogFeature | null {
+	if (
+		!isObj(v) ||
+		!nonEmpty(v.kind) ||
+		!version(v.kindVersion) ||
+		!nonEmpty(v.group) ||
+		!Array.isArray(v.shape) ||
+		v.shape.length === 0 ||
+		!v.shape.every((n) => Number.isInteger(n) && n > 0)
+	) {
+		return null;
+	}
+	const out: CatalogFeature = {
+		kind: v.kind,
+		kindVersion: v.kindVersion,
+		group: v.group,
+		shape: v.shape.slice(),
+	};
+	const labels = readLabels(v.labels);
+	if (labels) out.labels = labels;
+	return out;
+}
+
+/**
+ * Read a `catalog.list` result. Entries that are malformed are skipped, so
+ * one bad entry never hides the rest. Returns `null` when the result is not
+ * an object at all.
+ */
+export function parseCatalogPage(data: unknown): CatalogPage | null {
+	if (!isObj(data)) return null;
+	const metrics = Array.isArray(data.metrics)
+		? data.metrics.map(readCatalogMetric).filter((m) => m !== null)
+		: [];
+	const features = Array.isArray(data.features)
+		? data.features.map(readCatalogFeature).filter((f) => f !== null)
+		: [];
+	const page: CatalogPage = {
+		metrics: metrics as CatalogMetric[],
+		features: features as CatalogFeature[],
+	};
+	if (nonEmpty(data.nextCursor)) page.nextCursor = data.nextCursor;
+	return page;
+}
+
+/** Clamp a requested page size into the range the host accepts. */
+export function clampCatalogLimit(limit: number | undefined): number {
+	if (limit === undefined || !Number.isFinite(limit)) return MAX_CATALOG_LIMIT;
+	return Math.min(MAX_CATALOG_LIMIT, Math.max(1, Math.floor(limit)));
+}

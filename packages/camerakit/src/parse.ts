@@ -1,0 +1,242 @@
+import {
+	CAMERA_PROTOCOL,
+	MAX_FEATURE_VALUES,
+	type CameraMessage,
+	type Evidence,
+	type FaceBox,
+	type FeaturesMessage,
+	type MetricMessage,
+	type MetricValue,
+} from "./protocol";
+
+type Obj = Record<string, unknown>;
+
+function isObj(v: unknown): v is Obj {
+	return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+function isFiniteNumber(v: unknown): v is number {
+	return typeof v === "number" && Number.isFinite(v);
+}
+function isSeq(v: unknown): v is number {
+	return typeof v === "number" && Number.isInteger(v) && v >= 1;
+}
+function isTime(v: unknown): v is number {
+	return isFiniteNumber(v) && v >= 0;
+}
+function isUnit(v: unknown): v is number {
+	return isFiniteNumber(v) && v >= 0 && v <= 1;
+}
+function isNonEmptyString(v: unknown): v is string {
+	return typeof v === "string" && v.length > 0;
+}
+function numberOrNull(v: unknown): number | null | undefined {
+	if (v === null) return null;
+	return isFiniteNumber(v) ? v : undefined;
+}
+function unitOrNull(v: unknown): number | null | undefined {
+	if (v === null) return null;
+	return isUnit(v) ? v : undefined;
+}
+
+function readEvidence(v: unknown): Evidence | undefined {
+	if (!isObj(v)) return undefined;
+	if (!isNonEmptyString(v.status) || !isNonEmptyString(v.claimLevel)) {
+		return undefined;
+	}
+	return { status: v.status, claimLevel: v.claimLevel };
+}
+
+function readFaceBox(v: unknown): FaceBox | null | undefined {
+	if (v === null) return null;
+	if (!isObj(v)) return undefined;
+	const { x, y, w, h } = v;
+	if (!isUnit(x) || !isUnit(y) || !isUnit(w) || !isUnit(h)) return undefined;
+	return { x, y, w, h };
+}
+
+function optionalVersion(v: unknown): number | undefined {
+	return typeof v === "number" && Number.isInteger(v) && v >= 1
+		? v
+		: undefined;
+}
+
+function withEvidence<T extends object>(
+	msg: T,
+	raw: Obj,
+): T & { evidence?: Evidence } {
+	const evidence = readEvidence(raw.evidence);
+	return evidence ? { ...msg, evidence } : msg;
+}
+
+/**
+ * Read one message from the port. Returns `null` for anything that is not a
+ * well-formed message of this protocol: another protocol, an unknown `type`,
+ * or a known type with a missing or invalid required field. Never throws.
+ * Unknown extra fields are dropped.
+ */
+export function parseCameraMessage(data: unknown): CameraMessage | null {
+	if (!isObj(data) || data.proto !== CAMERA_PROTOCOL) return null;
+	const proto = CAMERA_PROTOCOL;
+
+	switch (data.type) {
+		case "state": {
+			if (!isNonEmptyString(data.state)) return null;
+			return { proto, type: "state", state: data.state };
+		}
+		case "guidance": {
+			const faceBox = readFaceBox(data.faceBox);
+			const light = isObj(data.light) ? data.light : null;
+			const face = light ? unitOrNull(light.face) : undefined;
+			const scene = light ? unitOrNull(light.scene) : undefined;
+			if (
+				!isSeq(data.seq) ||
+				!isTime(data.tMs) ||
+				!isNonEmptyString(data.framingCode) ||
+				!isNonEmptyString(data.motionCode) ||
+				faceBox === undefined ||
+				face === undefined ||
+				scene === undefined ||
+				typeof data.stall !== "boolean"
+			) {
+				return null;
+			}
+			return {
+				proto,
+				type: "guidance",
+				seq: data.seq,
+				tMs: data.tMs,
+				framingCode: data.framingCode,
+				motionCode: data.motionCode,
+				faceBox,
+				light: { face, scene },
+				stall: data.stall,
+			};
+		}
+		case "live": {
+			const heartRate = numberOrNull(data.heartRate);
+			const hrvRmssd = numberOrNull(data.hrvRmssd);
+			const respirationRate = numberOrNull(data.respirationRate);
+			if (
+				!isSeq(data.seq) ||
+				!isTime(data.tMs) ||
+				heartRate === undefined ||
+				hrvRmssd === undefined ||
+				respirationRate === undefined ||
+				!isUnit(data.quality) ||
+				!isUnit(data.confidence) ||
+				typeof data.warmingUp !== "boolean" ||
+				!isNonEmptyString(data.readingTier)
+			) {
+				return null;
+			}
+			return {
+				proto,
+				type: "live",
+				seq: data.seq,
+				tMs: data.tMs,
+				heartRate,
+				hrvRmssd,
+				respirationRate,
+				quality: data.quality,
+				confidence: data.confidence,
+				warmingUp: data.warmingUp,
+				readingTier: data.readingTier,
+			};
+		}
+		case "beat": {
+			if (
+				!isSeq(data.seq) ||
+				!isTime(data.tMs) ||
+				!isFiniteNumber(data.ibiMs) ||
+				data.ibiMs <= 0 ||
+				!isUnit(data.confidence)
+			) {
+				return null;
+			}
+			return {
+				proto,
+				type: "beat",
+				seq: data.seq,
+				tMs: data.tMs,
+				ibiMs: data.ibiMs,
+				confidence: data.confidence,
+			};
+		}
+		case "metric": {
+			const v = data.value;
+			const valueOk =
+				v === null ||
+				typeof v === "string" ||
+				typeof v === "boolean" ||
+				isFiniteNumber(v);
+			if (
+				!isSeq(data.seq) ||
+				!isTime(data.tMs) ||
+				!isNonEmptyString(data.id) ||
+				!valueOk
+			) {
+				return null;
+			}
+			const msg: MetricMessage = {
+				proto,
+				type: "metric",
+				seq: data.seq,
+				tMs: data.tMs,
+				id: data.id,
+				value: v as MetricValue,
+			};
+			const version = optionalVersion(data.version);
+			if (version !== undefined) msg.version = version;
+			return withEvidence(msg, data);
+		}
+		case "features": {
+			const values = data.values;
+			if (
+				!isSeq(data.seq) ||
+				!isTime(data.tMs) ||
+				!isNonEmptyString(data.kind) ||
+				!Array.isArray(values) ||
+				values.length > MAX_FEATURE_VALUES ||
+				!values.every(isFiniteNumber)
+			) {
+				return null;
+			}
+			const msg: FeaturesMessage = {
+				proto,
+				type: "features",
+				seq: data.seq,
+				tMs: data.tMs,
+				kind: data.kind,
+				values: values.slice(),
+			};
+			const kindVersion = optionalVersion(data.kindVersion);
+			if (kindVersion !== undefined) msg.kindVersion = kindVersion;
+			return withEvidence(msg, data);
+		}
+		case "reading": {
+			if (!isSeq(data.seq) || !isTime(data.tMs) || !("observation" in data)) {
+				return null;
+			}
+			return withEvidence(
+				{
+					proto,
+					type: "reading",
+					seq: data.seq,
+					tMs: data.tMs,
+					observation: data.observation,
+				},
+				data,
+			);
+		}
+		default:
+			return null;
+	}
+}
+
+/**
+ * Number of messages the host skipped between two `seq` values of one stream
+ * (coalescing), or 0 when they are consecutive or out of order.
+ */
+export function seqGap(previous: number, next: number): number {
+	return next > previous + 1 ? next - previous - 1 : 0;
+}
