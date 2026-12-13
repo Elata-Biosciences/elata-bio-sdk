@@ -43,6 +43,34 @@ function unitOrNull(v: unknown): number | null | undefined {
 	return isUnit(v) ? v : undefined;
 }
 
+const MAX_PLAIN_DEPTH = 8;
+const MAX_PLAIN_NODES = 4096;
+
+/**
+ * True when `v` is plain JSON data: plain objects and arrays, strings, finite
+ * numbers, booleans and null, nested at most `MAX_PLAIN_DEPTH` deep and with at
+ * most `MAX_PLAIN_NODES` values. Binary values (ArrayBuffer, typed arrays,
+ * DataView, Blob), class instances, functions, symbols, bigints and cyclic
+ * structures are rejected.
+ */
+function isPlainData(v: unknown): boolean {
+	let nodes = 0;
+	const walk = (value: unknown, depth: number): boolean => {
+		if (++nodes > MAX_PLAIN_NODES || depth > MAX_PLAIN_DEPTH) return false;
+		if (value === null) return true;
+		if (typeof value === "string" || typeof value === "boolean") return true;
+		if (typeof value === "number") return Number.isFinite(value);
+		if (typeof value !== "object") return false;
+		if (Array.isArray(value)) {
+			return value.every((item) => walk(item, depth + 1));
+		}
+		const proto = Object.getPrototypeOf(value);
+		if (proto !== null && Object.getPrototypeOf(proto) !== null) return false;
+		return Object.values(value as Obj).every((item) => walk(item, depth + 1));
+	};
+	return walk(v, 0);
+}
+
 function readEvidence(v: unknown): Evidence | undefined {
 	if (!isObj(v)) return undefined;
 	if (!isNonEmptyString(v.status) || !isNonEmptyString(v.claimLevel)) {
@@ -250,7 +278,11 @@ function readMessage(data: unknown): ContactlessMessage | null {
 			return withEvidence(msg, data);
 		}
 		case "reading": {
-			if (!isSeq(data.seq) || !isTime(data.tMs) || !("observation" in data)) {
+			if (
+				!isSeq(data.seq) ||
+				!isTime(data.tMs) ||
+				!isPlainData(data.observation)
+			) {
 				return null;
 			}
 			const msg: ReadingMessage = {

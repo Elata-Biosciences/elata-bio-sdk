@@ -72,7 +72,7 @@ function optString(raw: Obj, key: string): string | undefined {
 function readLabels(v: unknown): string[] | undefined {
 	return Array.isArray(v) && v.every(nonEmpty) ? v.slice() : undefined;
 }
-function readAxisLabels(v: unknown): AxisLabels[] | undefined {
+function readAxisLabels(v: unknown, rank: number): AxisLabels[] | undefined {
 	if (!Array.isArray(v)) return undefined;
 	const out: AxisLabels[] = [];
 	for (const entry of v) {
@@ -83,6 +83,7 @@ function readAxisLabels(v: unknown): AxisLabels[] | undefined {
 			typeof axis !== "number" ||
 			!Number.isInteger(axis) ||
 			axis < 0 ||
+			axis >= rank ||
 			!names
 		) {
 			return undefined;
@@ -145,7 +146,7 @@ export function readCatalogFeature(v: unknown): CatalogFeature | null {
 		group: v.group,
 		shape: v.shape.slice(),
 	};
-	const labels = readAxisLabels(v.labels);
+	const labels = readAxisLabels(v.labels, v.shape.length);
 	if (labels) out.labels = labels;
 	return out;
 }
