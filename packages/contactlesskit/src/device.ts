@@ -1,4 +1,8 @@
-import type { DeviceChannel, DeviceEvent } from "@elata-biosciences/app-sdk";
+import type {
+	DeviceChannel,
+	DeviceEvent,
+	DevicesOpenParams,
+} from "@elata-biosciences/app-sdk";
 import {
 	MAX_CATALOG_LIMIT,
 	clampCatalogLimit,
@@ -71,8 +75,25 @@ export function observedAtFor(
 
 export interface OpenContactlessOptions<C extends PortCapability> {
 	capability: C;
-	/** Catalog metric ids the app wants; the person grants them one by one. */
-	metrics: readonly string[];
+	/**
+	 * Catalog metric ids the app wants; the person grants them one by one.
+	 * Give this, `groups`, or both.
+	 */
+	metrics?: readonly string[];
+	/**
+	 * Catalog grant groups the app wants whole. The groups are the ones its
+	 * manifest `sensors` entry declares; each group's metrics come from the
+	 * catalog, so no metric list is needed.
+	 */
+	groups?: readonly string[];
+	/** Catalog feature kinds the app wants as a live stream, asked apart from readings. */
+	features?: readonly string[];
+	/** What the app is doing, for the host's capture indicator (`spot` or `monitor`). */
+	intent?: string;
+	/** How long the app expects to run, in seconds. */
+	durationS?: number;
+	/** Small plain values; the host ignores a hint it does not know. */
+	hints?: Readonly<Record<string, string | number | boolean>>;
 }
 
 export interface ContactlessSession<C extends PortCapability> {
@@ -120,6 +141,12 @@ export async function openContactless<C extends PortCapability>(
 	options: OpenContactlessOptions<C>,
 ): Promise<ContactlessSession<C>> {
 	const { capability } = options;
+	if (options.metrics === undefined && options.groups === undefined) {
+		throw new ContactlessError(
+			"invalid_argument",
+			"name metrics, groups, or both",
+		);
+	}
 	const handlers = new Map<string, Set<AnyHandler>>();
 	const stateListeners = new Set<(state: DeviceStateInfo) => void>();
 	let info: PortInfo | null = null;
@@ -262,10 +289,15 @@ export async function openContactless<C extends PortCapability>(
 	// Listen before asking, so no event between the answer and now is missed.
 	const unsubscribe = channel.onEvent(onEvent);
 	try {
-		const answer = await channel.open({
-			capability,
-			metrics: [...options.metrics],
-		});
+		const request: DevicesOpenParams = { capability };
+		if (options.metrics !== undefined) request.metrics = [...options.metrics];
+		if (options.groups !== undefined) request.groups = [...options.groups];
+		if (options.features !== undefined)
+			request.features = [...options.features];
+		if (options.intent !== undefined) request.intent = options.intent;
+		if (options.durationS !== undefined) request.durationS = options.durationS;
+		if (options.hints !== undefined) request.hints = { ...options.hints };
+		const answer = await channel.open(request);
 		if (!closed && deviceState === "prompt") deviceState = answer.state;
 	} catch (error) {
 		closed = true;

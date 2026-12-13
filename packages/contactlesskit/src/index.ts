@@ -31,6 +31,7 @@ export type { Handlers, PortLike } from "./port";
 export {
 	MAX_CATALOG_LIMIT,
 	clampCatalogLimit,
+	groupCatalog,
 	parseCatalogPage,
 	readCatalogFeature,
 	readCatalogMetric,
@@ -39,6 +40,7 @@ export type {
 	AxisLabels,
 	CatalogCapability,
 	CatalogFeature,
+	CatalogGroup,
 	CatalogMetric,
 	CatalogPage,
 	CatalogRequest,

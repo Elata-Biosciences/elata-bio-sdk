@@ -78,14 +78,25 @@ Inside the Elata host, open a port through the app SDK's device channel
 
 ```ts
 import { connect } from "@elata-biosciences/app-sdk";
-import { loadCatalog, openContactless } from "@elata-biosciences/contactlesskit";
+import {
+	groupCatalog,
+	loadCatalog,
+	openContactless,
+} from "@elata-biosciences/contactlesskit";
 
 const app = await connect({ manifest });
 const catalog = await loadCatalog(app.devices, { capability: "camera" });
 
 const camera = await openContactless(app.devices, {
 	capability: "camera",
-	metrics: ["rppg.heart_rate"], // ids from the catalog
+	// Whole grant groups from the catalog, so no metric is named here and a metric
+	// the host adds to a group needs no change in the app. `metrics: [...]` names
+	// single catalog ids instead (or as well).
+	groups: groupCatalog(catalog)
+		.filter((g) => g.capability === "camera")
+		.map((g) => g.group),
+	// features: ["face.blendshapes"], // a live feature stream, asked apart
+	// intent: "monitor", durationS: 600,
 });
 camera.on("live", (m) => render(m.heartRate, m.quality));
 camera.on("beat", (m) => pulse(m.ibiMs));
@@ -106,6 +117,9 @@ camera.close();
 - `session.observedAt(tMs, windowMs)` turns a message's time into the
   `observedAt` an observation needs. It is `null` when the host did not send the
   port's clock fields.
+- The groups an app may ask for are the ones its manifest `sensors` entry
+  declares (see app-sdk); the host answers `scope_denied` for any other group,
+  feature or metric. `groupCatalog` sorts a loaded catalog into its groups.
 - `loadCatalog` reads every catalog page. It rejects a page that is not a
   catalog page and a cursor the host repeats.
 - `reading.observation` is typed as app-sdk's `MetricObservationV1` (type only;
@@ -143,7 +157,6 @@ this entry holds only the plain-data side.
 
 ## Not here yet
 
-- The Elata host side of `devices.open` (grants, the capture sheet) and the
-  sensor scopes in the app manifest.
+- The Elata host side of `devices.open` (grants, the capture sheet).
 - The rPPG engine, camera capture and pulse guide move into the host; this
   package only carries what they produce.
