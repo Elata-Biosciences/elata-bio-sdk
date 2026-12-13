@@ -28,7 +28,7 @@ export const MESSAGE_TYPES = [
 
 export type CameraMessageType = (typeof MESSAGE_TYPES)[number];
 
-/** Upper bound on the numbers in one `features` message. Larger payloads are dropped. */
+/** Upper bound on the entries in one `features` message. Larger payloads are dropped. */
 export const MAX_FEATURE_VALUES = 4096;
 
 /**
@@ -59,8 +59,9 @@ export interface StateMessage {
 export interface GuidanceMessage {
 	proto: typeof CAMERA_PROTOCOL;
 	type: "guidance";
-	seq: number;
-	tMs: number;
+	/** Optional: the host may omit both. Coalesced, so never depend on them. */
+	seq?: number;
+	tMs?: number;
 	framingCode: string;
 	motionCode: string;
 	faceBox: FaceBox | null;
@@ -99,18 +100,41 @@ export interface BeatMessage {
 
 export type MetricValue = number | string | boolean | null;
 
+/**
+ * One metric value for a window. `windowMs` is the length of the window that
+ * ends at `tMs`, so the window is `[tMs - windowMs, tMs]`. `value` is null when
+ * the window was excluded, and `exclusionReason` then says why. `evidence` is
+ * always present on the wire: the host never sends a metric it has no catalog
+ * entry for.
+ */
 export interface MetricMessage {
 	proto: typeof CAMERA_PROTOCOL;
 	type: "metric";
 	seq: number;
 	tMs: number;
 	/** A catalog metric id. The client holds no id list; read the catalog. */
-	id: string;
-	version?: number;
+	metricId: string;
+	metricVersion: number;
+	windowMs: number;
 	value: MetricValue;
-	evidence?: Evidence;
+	/** Open vocabulary; unknown reasons arrive as plain strings. */
+	exclusionReason?: string;
+	/** 0..1 */
+	quality: number;
+	/** 0..1, the share of the window that had usable input. */
+	coverage: number;
+	/** 0..1, when the producer reports one. */
+	confidence?: number;
+	evidence: Evidence;
 }
 
+/**
+ * One frame of a feature stream. `shape` lists the dimensions and `data` is
+ * flattened row-major over them, so `data.length` is the product of `shape`.
+ * A `null` entry is a value the producer marks absent (a hand that is not in
+ * view). Class labels never travel here; the catalog holds them per
+ * `kind@kindVersion`.
+ */
 export interface FeaturesMessage {
 	proto: typeof CAMERA_PROTOCOL;
 	type: "features";
@@ -118,9 +142,10 @@ export interface FeaturesMessage {
 	tMs: number;
 	/** A catalog feature kind. */
 	kind: string;
-	kindVersion?: number;
-	/** Plain finite numbers only, at most `MAX_FEATURE_VALUES`. */
-	values: number[];
+	kindVersion: number;
+	shape: number[];
+	/** Finite numbers or null, at most `MAX_FEATURE_VALUES` entries. */
+	data: (number | null)[];
 	evidence?: Evidence;
 }
 

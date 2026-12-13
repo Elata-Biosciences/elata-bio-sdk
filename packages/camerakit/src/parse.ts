@@ -5,6 +5,7 @@ import {
 	type Evidence,
 	type FaceBox,
 	type FeaturesMessage,
+	type GuidanceMessage,
 	type MetricMessage,
 	type MetricValue,
 	type ReadingMessage,
@@ -39,6 +40,15 @@ function unitOrNull(v: unknown): number | null | undefined {
 	return isUnit(v) ? v : undefined;
 }
 
+/** `undefined` when absent, `null` when present but invalid. */
+function optional<T>(
+	v: unknown,
+	guard: (x: unknown) => x is T,
+): T | null | undefined {
+	if (v === undefined) return undefined;
+	return guard(v) ? v : null;
+}
+
 function readEvidence(v: unknown): Evidence | undefined {
 	if (!isObj(v)) return undefined;
 	if (!isNonEmptyString(v.status) || !isNonEmptyString(v.claimLevel)) {
@@ -55,8 +65,18 @@ function readFaceBox(v: unknown): FaceBox | null | undefined {
 	return { x, y, w, h };
 }
 
-function optionalVersion(v: unknown): number | undefined {
-	return typeof v === "number" && Number.isInteger(v) && v >= 1 ? v : undefined;
+function isVersion(v: unknown): v is number {
+	return typeof v === "number" && Number.isInteger(v) && v >= 1;
+}
+function isShape(v: unknown): v is number[] {
+	return (
+		Array.isArray(v) &&
+		v.length > 0 &&
+		v.every((n) => typeof n === "number" && Number.isInteger(n) && n > 0)
+	);
+}
+function shapeSize(shape: number[]): number {
+	return shape.reduce((product, n) => product * n, 1);
 }
 
 function withEvidence<T extends object>(
@@ -87,9 +107,11 @@ export function parseCameraMessage(data: unknown): CameraMessage | null {
 			const light = isObj(data.light) ? data.light : null;
 			const face = light ? unitOrNull(light.face) : undefined;
 			const scene = light ? unitOrNull(light.scene) : undefined;
+			const seq = optional(data.seq, isSeq);
+			const tMs = optional(data.tMs, isTime);
 			if (
-				!isSeq(data.seq) ||
-				!isTime(data.tMs) ||
+				seq === null ||
+				tMs === null ||
 				!isNonEmptyString(data.framingCode) ||
 				!isNonEmptyString(data.motionCode) ||
 				faceBox === undefined ||
@@ -99,17 +121,18 @@ export function parseCameraMessage(data: unknown): CameraMessage | null {
 			) {
 				return null;
 			}
-			return {
+			const guidance: GuidanceMessage = {
 				proto,
 				type: "guidance",
-				seq: data.seq,
-				tMs: data.tMs,
 				framingCode: data.framingCode,
 				motionCode: data.motionCode,
 				faceBox,
 				light: { face, scene },
 				stall: data.stall,
 			};
+			if (seq !== undefined) guidance.seq = seq;
+			if (tMs !== undefined) guidance.tMs = tMs;
+			return guidance;
 		}
 		case "live": {
 			const heartRate = numberOrNull(data.heartRate);
@@ -168,11 +191,17 @@ export function parseCameraMessage(data: unknown): CameraMessage | null {
 				typeof v === "string" ||
 				typeof v === "boolean" ||
 				isFiniteNumber(v);
+			const evidence = readEvidence(data.evidence);
 			if (
 				!isSeq(data.seq) ||
 				!isTime(data.tMs) ||
-				!isNonEmptyString(data.id) ||
-				!valueOk
+				!isNonEmptyString(data.metricId) ||
+				!isVersion(data.metricVersion) ||
+				!isTime(data.windowMs) ||
+				!valueOk ||
+				!isUnit(data.quality) ||
+				!isUnit(data.coverage) ||
+				evidence === undefined
 			) {
 				return null;
 			}
@@ -181,22 +210,32 @@ export function parseCameraMessage(data: unknown): CameraMessage | null {
 				type: "metric",
 				seq: data.seq,
 				tMs: data.tMs,
-				id: data.id,
+				metricId: data.metricId,
+				metricVersion: data.metricVersion,
+				windowMs: data.windowMs,
 				value: v as MetricValue,
+				quality: data.quality,
+				coverage: data.coverage,
+				evidence,
 			};
-			const version = optionalVersion(data.version);
-			if (version !== undefined) msg.version = version;
-			return withEvidence(msg, data);
+			if (isNonEmptyString(data.exclusionReason)) {
+				msg.exclusionReason = data.exclusionReason;
+			}
+			if (isUnit(data.confidence)) msg.confidence = data.confidence;
+			return msg;
 		}
 		case "features": {
-			const values = data.values;
+			const { shape, data: values } = data;
 			if (
 				!isSeq(data.seq) ||
 				!isTime(data.tMs) ||
 				!isNonEmptyString(data.kind) ||
+				!isVersion(data.kindVersion) ||
+				!isShape(shape) ||
 				!Array.isArray(values) ||
 				values.length > MAX_FEATURE_VALUES ||
-				!values.every(isFiniteNumber)
+				values.length !== shapeSize(shape) ||
+				!values.every((n) => n === null || isFiniteNumber(n))
 			) {
 				return null;
 			}
@@ -206,10 +245,10 @@ export function parseCameraMessage(data: unknown): CameraMessage | null {
 				seq: data.seq,
 				tMs: data.tMs,
 				kind: data.kind,
-				values: values.slice(),
+				kindVersion: data.kindVersion,
+				shape: shape.slice(),
+				data: values.slice(),
 			};
-			const kindVersion = optionalVersion(data.kindVersion);
-			if (kindVersion !== undefined) msg.kindVersion = kindVersion;
 			return withEvidence(msg, data);
 		}
 		case "reading": {
