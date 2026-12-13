@@ -12,10 +12,27 @@ assert.ok(
 );
 
 const indexSource = fs.readFileSync(distIndex, "utf8");
-assert.match(
-	indexSource,
-	/\.\/client\.js"/,
-	"dist/index.js should re-export client using explicit .js specifier",
+
+// Every module the package index re-exports at runtime.
+const EXPECTED_MODULES = ["protocol", "parse", "port", "catalog"];
+for (const name of EXPECTED_MODULES) {
+	assert.match(
+		indexSource,
+		new RegExp(`from\\s*"\\./${name}\\.js"`),
+		`dist/index.js should re-export ./${name}.js using an explicit .js specifier`,
+	);
+}
+
+// No relative specifier may be left without a file extension.
+const bare = [
+	...indexSource.matchAll(/from\s*["'](\.{1,2}\/[^"']+)["']/g),
+]
+	.map((m) => m[1])
+	.filter((specifier) => path.extname(specifier) === "");
+assert.deepEqual(
+	bare,
+	[],
+	"dist/index.js has relative specifiers without a .js extension",
 );
 
 console.log("dist ESM specifiers OK");
