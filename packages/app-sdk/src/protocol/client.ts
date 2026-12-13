@@ -6,13 +6,25 @@
  */
 import { ProtocolError } from "./errors";
 import { parseHostMessage, validateOpResult } from "./messages";
-import type { ClientOp, HelloResultV1, HostEvent, OpResults } from "./messages";
+import type {
+	ClientOp,
+	DevicesOpenedEventData,
+	HelloResultV1,
+	HostEvent,
+	OpResults,
+} from "./messages";
 import { PROTOCOL_VERSIONS } from "./version";
 
-/** A two-way frame channel. {@link portTransport} wraps a `MessagePort`. */
+/**
+ * A two-way frame channel. {@link portTransport} wraps a `MessagePort`. The
+ * listener gets the ports that came with a frame as a second argument; a
+ * transport that cannot carry ports may leave it out.
+ */
 export interface FrameTransport {
 	send(frame: unknown): void;
-	receive(listener: (frame: unknown) => void): void;
+	receive(
+		listener: (frame: unknown, ports?: readonly MessagePort[]) => void,
+	): void;
 	close(): void;
 }
 
@@ -20,10 +32,103 @@ export function portTransport(port: MessagePort): FrameTransport {
 	return {
 		send: (frame) => port.postMessage(frame),
 		receive(listener) {
-			port.onmessage = (event: MessageEvent) => listener(event.data);
+			port.onmessage = (event: MessageEvent) =>
+				listener(event.data, event.ports);
 		},
 		close: () => port.close(),
 	};
+}
+
+/**
+ * `devices.opened` as the client delivers it: the port that came with the
+ * frame sits next to `data`, never inside it. An event whose port is missing
+ * is dropped.
+ */
+export interface DevicesOpenedClientEvent {
+	event: "devices.opened";
+	data: DevicesOpenedEventData;
+	port: MessagePort;
+}
+
+/** What {@link ProtocolClient.onEvent} delivers. */
+export type ClientEvent =
+	| Exclude<HostEvent, { event: "devices.opened" }>
+	| DevicesOpenedClientEvent;
+
+/** Events held for a listener that has not registered yet. */
+export const MAX_BUFFERED_EVENTS = 32;
+
+/**
+ * Delivers events to listeners. Until the first listener registers, events
+ * are held (at most {@link MAX_BUFFERED_EVENTS}, the oldest dropped first) and
+ * handed to that listener when it registers. Once a listener has registered,
+ * an event with no listener left is dropped. `release` runs on every event
+ * that is dropped or left over at `close`, so a port is never leaked.
+ */
+export function createEventFanout<E>(release: (event: E) => void): {
+	push(event: E): void;
+	subscribe(listener: (event: E) => void): () => void;
+	close(): void;
+} {
+	const listeners = new Set<(event: E) => void>();
+	let held: E[] = [];
+	let everListened = false;
+	let closed = false;
+	const call = (fn: (event: E) => void, event: E) => {
+		try {
+			fn(event);
+		} catch {
+			// One listener's error must not stop the others or lose later events.
+		}
+	};
+	return {
+		push(event) {
+			if (listeners.size > 0) {
+				for (const fn of [...listeners]) call(fn, event);
+				return;
+			}
+			if (everListened || closed) {
+				release(event);
+				return;
+			}
+			held.push(event);
+			while (held.length > MAX_BUFFERED_EVENTS) {
+				const dropped = held.shift();
+				if (dropped !== undefined) release(dropped);
+			}
+		},
+		subscribe(listener) {
+			listeners.add(listener);
+			everListened = true;
+			const backlog = held;
+			held = [];
+			for (const event of backlog) call(listener, event);
+			return () => {
+				listeners.delete(listener);
+			};
+		},
+		close() {
+			closed = true;
+			listeners.clear();
+			for (const event of held) release(event);
+			held = [];
+		},
+	};
+}
+
+function closePorts(ports: readonly MessagePort[] | undefined): void {
+	if (!ports) return;
+	for (const port of ports) {
+		try {
+			port.close();
+		} catch {
+			// Already closed: nothing is held.
+		}
+	}
+}
+
+function closeEventPort(event: ClientEvent): void {
+	if (event.event === "devices.opened") closePorts([event.port]);
 }
 
 export interface ProtocolClientOptions {
@@ -44,7 +149,12 @@ export interface ProtocolClient {
 		op: Op,
 		params: RequestParams<Op>,
 	): Promise<OpResults[Op]>;
-	onEvent(listener: (event: HostEvent) => void): () => void;
+	/**
+	 * Events that arrived before the first listener registered (at most
+	 * {@link MAX_BUFFERED_EVENTS}, the oldest dropped first) are delivered to
+	 * it when it registers.
+	 */
+	onEvent(listener: (event: ClientEvent) => void): () => void;
 	/** Fails every pending request with `disposed` and closes the transport. */
 	close(): void;
 }
@@ -61,27 +171,45 @@ export function createProtocolClient(
 	options: ProtocolClientOptions = {},
 ): ProtocolClient {
 	const pending = new Map<string, Pending>();
-	const listeners = new Set<(event: HostEvent) => void>();
+	const events = createEventFanout<ClientEvent>(closeEventPort);
 	const timeoutMs = options.timeoutMs ?? 10_000;
 	let version: number | null = null;
 	let closed = false;
 	let next = 0;
 
-	transport.receive((frame) => {
+	transport.receive((frame, ports) => {
 		const parsed = parseHostMessage(frame);
-		if (!parsed.ok) return;
-		const message = parsed.value;
-		if ("event" in message) {
-			for (const fn of listeners) fn(message);
+		if (!parsed.ok) {
+			closePorts(ports);
 			return;
 		}
+		const message = parsed.value;
+		if ("event" in message) {
+			if (message.event === "devices.opened") {
+				const port = ports?.[0];
+				if (!port) return;
+				closePorts(ports?.slice(1));
+				events.push({ event: "devices.opened", data: message.data, port });
+				return;
+			}
+			// A port on any other event is closed, not delivered.
+			closePorts(ports);
+			events.push(message);
+			return;
+		}
+		closePorts(ports);
 		const waiting = pending.get(message.id);
 		if (!waiting) return;
 		pending.delete(message.id);
 		if (waiting.timer !== null) clearTimeout(waiting.timer);
 		if (!message.ok) {
+			// An older host does not know `devices.*` and answers `unknown_op`.
+			const code =
+				message.error.code === "unknown_op" && waiting.op.startsWith("devices.")
+					? "capability_unsupported"
+					: message.error.code;
 			waiting.reject(
-				new ProtocolError(message.error.code, message.error.message),
+				new ProtocolError(code, message.error.message, message.error.detail),
 			);
 			return;
 		}
@@ -151,8 +279,7 @@ export function createProtocolClient(
 			return send(op, params, true);
 		},
 		onEvent(listener) {
-			listeners.add(listener);
-			return () => listeners.delete(listener);
+			return events.subscribe(listener);
 		},
 		close() {
 			if (closed) return;
@@ -162,7 +289,7 @@ export function createProtocolClient(
 				waiting.reject(new ProtocolError("disposed"));
 				pending.delete(id);
 			}
-			listeners.clear();
+			events.close();
 			transport.close();
 		},
 	};

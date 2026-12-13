@@ -84,7 +84,7 @@ collections the app's registered manifest grants, plus the sync state.
 ```
 request   { v, id, op, params }          (hello carries no v)
 response  { id, ok: true, result }  |  { id, ok: false, error: { code, message? } }
-event     { event: "sync.status", data }
+event     { event: "sync.status" | "devices.state" | "devices.opened" | "devices.revoked", data }
 ```
 
 | Op | Result |
@@ -97,6 +97,23 @@ event     { event: "sync.status", data }
 | `records.clear` | `{}`; one collection only |
 | `sync.status`, `sync.request` | `{ state: "unavailable" \| "off" \| "on" \| "locked" }` |
 | `observations.report` | `{ accepted }`; 1 to 100 values for declared metrics |
+| `devices.open` | `{ state: "prompt" \| "acquiring" }`; params `{ capability, metrics }`; never waits for the person |
+| `catalog.list` | `{ metrics, features, nextCursor? }`; params `limit` (max 500) and `cursor` |
+
+**Devices.** `app.devices` asks the host for a sensor and reads the catalog
+that describes its metrics; a kit such as `contactlesskit` builds on it.
+`devices.open` answers at once with `prompt` or `acquiring`. What happens next
+arrives as events: `devices.state` (`running`, `paused`, `denied`,
+`unavailable`, `stopped`; an unknown state arrives as a plain string),
+`devices.opened` and `devices.revoked`. `devices.opened` carries a transferred
+`MessagePort`: the client puts it next to `data` as `port`, drops the event if
+the port is missing, and closes a port that arrives on any other frame. Events
+that arrive before the app registers a listener (up to 32) are held and handed
+to its first listener. An older host answers `unknown_op` to `devices.*`; the
+client reports that as `capability_unsupported`. Outside the platform,
+`app.devices` rejects with `capability_unsupported`. The host decides grants
+and the scope check (`scope_denied`); the sensor scopes and the manifest's
+`sensors` entry are not part of this package yet.
 
 **App reports.** With the `observations.report` scope, an app reports values
 for the metrics its manifest declares under `reports` (`metricId`, `unit`).
@@ -120,8 +137,13 @@ merge rule `append` or `lww`) and, with the report scope, `reports`. The host lo
 **Errors.** `invalid_message`, `protocol_mismatch`, `not_ready`, `unknown_op`,
 `scope_denied`, `class_not_allowed`, `consent_required`, `sync_not_enabled`,
 `not_found`, `payload_too_large`, `quota_exceeded`, `rate_limited`,
-`storage_unavailable`, `not_supported`, `internal`. Only `rate_limited`,
-`storage_unavailable` and `internal` are retryable.
+`storage_unavailable`, `not_supported`, `permission_denied`,
+`permission_revoked`, `device_unavailable`, `capability_unsupported`,
+`internal`. An error body may carry a short `detail` token (`prompt_timeout`,
+`in_use`, `disabled`); the client exposes it as `ProtocolError.detail`.
+`capability_unsupported` is for `devices.*` only; every other op answers
+`not_supported`. Only `rate_limited`, `storage_unavailable` and `internal` are
+retryable.
 
 **Metric observations.** `MetricObservationV1` is extended: a null `value`
 needs an `exclusionReason` (and a present value must not have one), and

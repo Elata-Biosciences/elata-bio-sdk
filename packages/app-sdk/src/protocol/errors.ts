@@ -23,8 +23,23 @@ export const PROTOCOL_ERROR_CODES = Object.freeze([
 	"quota_exceeded",
 	"rate_limited",
 	"storage_unavailable",
-	/** The host knows the op but does not offer it here. */
+	/**
+	 * The host knows the op but does not offer it here. Device ops use
+	 * `capability_unsupported` instead.
+	 */
 	"not_supported",
+	/** The person, or an admin, refused a sensor grant (see `detail` for why). */
+	"permission_denied",
+	/** The person took a sensor grant back; it stays refused until granted again. */
+	"permission_revoked",
+	/** The sensor is missing, not found, or in use elsewhere (`detail`: `in_use`). */
+	"device_unavailable",
+	/**
+	 * This host or browser cannot give the capability to apps (`detail`:
+	 * `disabled` when an admin turned it off). For `devices.*` only; every
+	 * other op answers `not_supported`.
+	 */
+	"capability_unsupported",
 	"internal",
 ] as const);
 
@@ -65,16 +80,31 @@ export function isRetryableProtocolError(
 export interface ProtocolErrorBody {
 	code: ProtocolErrorCode;
 	message?: string;
+	/**
+	 * A short token that says more about `code`, such as `prompt_timeout`,
+	 * `in_use` or `disabled`. Open vocabulary: treat an unknown token as absent.
+	 */
+	detail?: string;
 }
+
+/** Longest `detail` token a host may send. */
+export const MAX_ERROR_DETAIL_LENGTH = 64;
 
 export class ProtocolError extends Error {
 	readonly code: ProtocolClientErrorCode;
 	readonly retryable: boolean;
+	/** The host's `detail` token, when it sent one. */
+	readonly detail?: string;
 
-	constructor(code: ProtocolClientErrorCode, message?: string) {
+	constructor(
+		code: ProtocolClientErrorCode,
+		message?: string,
+		detail?: string,
+	) {
 		super(message ?? `app protocol error: ${code}`);
 		this.name = "ProtocolError";
 		this.code = code;
 		this.retryable = isRetryableProtocolError(code);
+		if (detail !== undefined) this.detail = detail;
 	}
 }

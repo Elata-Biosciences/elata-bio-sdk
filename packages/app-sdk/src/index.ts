@@ -17,13 +17,19 @@ import {
 	PROTOCOL_LIMITS,
 	ProtocolError,
 	captureAppInitPort,
+	createEventFanout,
 	createProtocolClient,
 	portTransport,
 } from "./protocol/index";
 import type {
 	AppManifestV1,
 	AppObservationInputV1,
+	CatalogListParams,
+	CatalogListResultV1,
+	ClientEvent,
 	CollectionDeclarationV1,
+	DevicesOpenParams,
+	DevicesOpenResultV1,
 	HandshakeMessageTarget,
 	ManifestScope,
 	ProtocolClient,
@@ -45,7 +51,44 @@ export type {
 	JsonValue,
 	SyncStatusV1,
 } from "./protocol/index";
+export type {
+	CatalogListParams,
+	CatalogListResultV1,
+	ClientEvent,
+	DevicesOpenParams,
+	DevicesOpenResultV1,
+	DevicesOpenedClientEvent,
+} from "./protocol/index";
 export { ProtocolError } from "./protocol/index";
+
+/** The host events about devices, as the app receives them. */
+export type DeviceEvent = Extract<
+	ClientEvent,
+	{ event: "devices.state" | "devices.opened" | "devices.revoked" }
+>;
+
+/**
+ * How an app asks the host for sensors and the catalog that describes their
+ * metrics. A kit such as `contactlesskit` builds on this; apps rarely call it
+ * directly. Outside the platform (`mode: "standalone"`) every call rejects with
+ * `capability_unsupported` and no event ever arrives.
+ */
+export interface DeviceChannel {
+	/**
+	 * Asks for a sensor port. The answer comes at once and never waits for the
+	 * person; the outcome arrives through {@link DeviceChannel.onEvent}
+	 * (`devices.state`, then `devices.opened` with the port).
+	 */
+	open(params: DevicesOpenParams): Promise<DevicesOpenResultV1>;
+	/** One page of the host's catalog of metrics and feature kinds. */
+	catalog(params?: CatalogListParams): Promise<CatalogListResultV1>;
+	/**
+	 * Device events. Events that arrived before the first listener registered
+	 * are delivered to it when it registers. A `devices.opened` event carries
+	 * its `port`; whoever receives it owns the port.
+	 */
+	onEvent(listener: (event: DeviceEvent) => void): () => void;
+}
 
 export const SDK_VERSION = "0.0.0";
 
@@ -88,6 +131,8 @@ export interface ElataApp {
 		/** Called when the host reports a new state; returns the unsubscribe. */
 		onChange(listener: (status: SyncStatusV1) => void): () => void;
 	};
+	/** Sensors and the catalog; see {@link DeviceChannel}. */
+	readonly devices: DeviceChannel;
 	readonly observations: {
 		/** The metrics this app may report. */
 		readonly declared: readonly ReportDeclarationV1[];
@@ -156,8 +201,12 @@ export async function platformApp(client: ProtocolClient): Promise<ElataApp> {
 		current = status;
 		for (const fn of listeners) fn(status);
 	};
+	const deviceEvents = createEventFanout<DeviceEvent>((event) => {
+		if (event.event === "devices.opened") event.port.close();
+	});
 	client.onEvent((event) => {
 		if (event.event === "sync.status") update(event.data);
+		else deviceEvents.push(event);
 	});
 	const declared = hello.reports ?? [];
 	return {
@@ -184,12 +233,20 @@ export async function platformApp(client: ProtocolClient): Promise<ElataApp> {
 				return () => listeners.delete(listener);
 			},
 		},
+		devices: {
+			open: (params) => client.request("devices.open", params),
+			catalog: (params = {}) => client.request("catalog.list", params),
+			onEvent: (listener) => deviceEvents.subscribe(listener),
+		},
 		observations: {
 			declared,
 			report: (values) =>
 				client.request("observations.report", { observations: values }),
 		},
-		close: () => client.close(),
+		close: () => {
+			deviceEvents.close();
+			client.close();
+		},
 	};
 }
 
@@ -213,6 +270,23 @@ function standaloneApp(
 			status: async () => unavailable,
 			request: async () => unavailable,
 			onChange: () => () => undefined,
+		},
+		devices: {
+			open: () =>
+				Promise.reject(
+					new ProtocolError(
+						"capability_unsupported",
+						"no host: sensors are only available inside the platform",
+					),
+				),
+			catalog: () =>
+				Promise.reject(
+					new ProtocolError(
+						"capability_unsupported",
+						"no host: the catalog is only available inside the platform",
+					),
+				),
+			onEvent: () => () => undefined,
 		},
 		observations: {
 			declared: manifest?.reports ?? [],

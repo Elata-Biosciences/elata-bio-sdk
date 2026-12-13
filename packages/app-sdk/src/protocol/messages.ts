@@ -18,7 +18,7 @@ import {
 	validateAppObservationInput,
 } from "./appReports";
 import type { AppObservationInputV1, ReportDeclarationV1 } from "./appReports";
-import { isProtocolErrorCode } from "./errors";
+import { MAX_ERROR_DETAIL_LENGTH, isProtocolErrorCode } from "./errors";
 import type { ProtocolErrorBody, ProtocolErrorCode } from "./errors";
 import { isPlainObject, unknownKeys } from "./json";
 import type { Validation } from "./json";
@@ -85,8 +85,74 @@ export interface ListResultV1 {
 	cursor: string | null;
 }
 
+/**
+ * A sensor an app can ask the host for (`camera`, `microphone`, later more).
+ * The vocabulary is open: the host answers `capability_unsupported` for one
+ * it does not offer.
+ */
+export type DeviceCapability = string;
+
+export const DEVICE_LIMITS = Object.freeze({
+	/** Metric ids one `devices.open` may name. The catalog holds a few hundred. */
+	maxMetrics: 1024,
+	maxCapabilityLength: 32,
+	maxPortIdLength: 128,
+});
+
+const DEVICE_CAPABILITY = /^[a-z][a-z0-9_-]{0,31}$/;
+
+export function isDeviceCapability(value: unknown): value is DeviceCapability {
+	return typeof value === "string" && DEVICE_CAPABILITY.test(value);
+}
+
+export interface DevicesOpenParams {
+	capability: DeviceCapability;
+	/** Catalog metric ids the app wants; the person grants them one by one. */
+	metrics: string[];
+}
+
+/**
+ * The immediate answer to `devices.open`. It never waits for the person:
+ * `running` arrives later as a `devices.state` event with `devices.opened`.
+ */
+export type DevicesOpenState = "prompt" | "acquiring";
+
+export interface DevicesOpenResultV1 {
+	state: DevicesOpenState;
+}
+
+export interface CatalogListParams {
+	limit?: number;
+	/** Opaque; from the previous page. */
+	cursor?: string;
+}
+
+/**
+ * One page of the host's metric and feature catalog. The entries are checked
+ * by the kit that reads them (for example `contactlesskit`), not here, so the
+ * protocol holds no metric ids.
+ */
+export interface CatalogListResultV1 {
+	metrics: unknown[];
+	features: unknown[];
+	/** Present when more entries remain. */
+	nextCursor?: string;
+}
+
 export type ClientRequest =
 	| { id: string; op: "hello"; params: HelloParams }
+	| {
+			v: number;
+			id: string;
+			op: "devices.open";
+			params: DevicesOpenParams;
+	  }
+	| {
+			v: number;
+			id: string;
+			op: "catalog.list";
+			params: CatalogListParams;
+	  }
 	| {
 			v: number;
 			id: string;
@@ -139,13 +205,57 @@ export interface OpResults {
 	"sync.status": SyncStatusV1;
 	"sync.request": SyncStatusV1;
 	"observations.report": ReportResultV1;
+	"devices.open": DevicesOpenResultV1;
+	"catalog.list": CatalogListResultV1;
 }
 
 export type HostResponse =
 	| { id: string; ok: true; result: unknown }
 	| { id: string; ok: false; error: ProtocolErrorBody };
 
-export type HostEvent = { event: "sync.status"; data: SyncStatusV1 };
+/**
+ * The state words a host uses for a device. The vocabulary is open: a state
+ * this client does not know arrives as a plain string.
+ */
+export type DeviceState =
+	| "prompt"
+	| "acquiring"
+	| "running"
+	| "paused"
+	| "denied"
+	| "unavailable"
+	| "stopped";
+
+export interface DevicesStateEventData {
+	capability: DeviceCapability;
+	state: DeviceState | (string & {});
+	/** The error code that goes with `denied` or `unavailable`. */
+	code?: string;
+	/** For example `prompt_timeout` or `in_use`. */
+	detail?: string;
+}
+
+export interface DevicesOpenedEventData {
+	capability: DeviceCapability;
+	/** Confirms that the port delivered with this event is the one meant. */
+	portId: string;
+	/** The protocol the port speaks, for example `elata.contactless` at 1. */
+	kitProtocol: { name: string; version: number };
+	/** Wall-clock epoch milliseconds of `tMs = 0` on this port. */
+	t0EpochMs?: number;
+	/** Minutes east of UTC at `t0EpochMs`. */
+	tzOffsetMinutes?: number;
+}
+
+export interface DevicesRevokedEventData {
+	capability: DeviceCapability;
+}
+
+export type HostEvent =
+	| { event: "sync.status"; data: SyncStatusV1 }
+	| { event: "devices.state"; data: DevicesStateEventData }
+	| { event: "devices.opened"; data: DevicesOpenedEventData }
+	| { event: "devices.revoked"; data: DevicesRevokedEventData };
 
 export type HostMessage = HostResponse | HostEvent;
 
@@ -175,7 +285,48 @@ const rowRef: ParamCheck = (p) => [
 	...(isRecordId(p.id) ? [] : ["bad id"]),
 ];
 
+function pageIssues(p: Record<string, unknown>): string[] {
+	const issues: string[] = [];
+	if (
+		p.limit !== undefined &&
+		!(
+			typeof p.limit === "number" &&
+			Number.isInteger(p.limit) &&
+			p.limit >= 1 &&
+			p.limit <= PROTOCOL_LIMITS.maxListLimit
+		)
+	)
+		issues.push(
+			`limit must be an integer from 1 to ${PROTOCOL_LIMITS.maxListLimit}`,
+		);
+	if (
+		p.cursor !== undefined &&
+		!(
+			typeof p.cursor === "string" &&
+			p.cursor.length > 0 &&
+			p.cursor.length <= PROTOCOL_LIMITS.maxCursorLength
+		)
+	)
+		issues.push("bad cursor");
+	return issues;
+}
+
 const OPS: Readonly<Record<Exclude<ClientOp, "hello">, ParamCheck>> = {
+	"devices.open": keyed(["capability", "metrics"], (p) => {
+		const issues: string[] = [];
+		if (!isDeviceCapability(p.capability)) issues.push("bad capability");
+		const list = p.metrics;
+		if (!Array.isArray(list) || list.length > DEVICE_LIMITS.maxMetrics)
+			issues.push(
+				`metrics must list at most ${DEVICE_LIMITS.maxMetrics} metric ids`,
+			);
+		else {
+			if (!list.every(isReportableMetricId)) issues.push("bad metric id");
+			if (new Set(list).size !== list.length) issues.push("metric ids repeat");
+		}
+		return issues;
+	}),
+	"catalog.list": keyed(["limit", "cursor"], pageIssues),
 	"records.put": keyed(["record"], (p) => {
 		const r = validateRecordPut(p.record);
 		return r.ok ? [] : r.issues;
@@ -333,12 +484,57 @@ export function isSyncStatus(value: unknown): value is SyncStatusV1 {
 	);
 }
 
+const nonEmptyString = (v: unknown, max: number): v is string =>
+	typeof v === "string" && v.length > 0 && v.length <= max;
+
+const optionalToken = (v: unknown, max: number): boolean =>
+	v === undefined || nonEmptyString(v, max);
+
+function isDevicesState(data: unknown): data is DevicesStateEventData {
+	return (
+		isPlainObject(data) &&
+		isDeviceCapability(data.capability) &&
+		nonEmptyString(data.state, 32) &&
+		optionalToken(data.code, 64) &&
+		optionalToken(data.detail, MAX_ERROR_DETAIL_LENGTH)
+	);
+}
+
+function isDevicesOpened(data: unknown): data is DevicesOpenedEventData {
+	if (!isPlainObject(data)) return false;
+	const kit = data.kitProtocol;
+	return (
+		isDeviceCapability(data.capability) &&
+		nonEmptyString(data.portId, DEVICE_LIMITS.maxPortIdLength) &&
+		isPlainObject(kit) &&
+		nonEmptyString(kit.name, 64) &&
+		typeof kit.version === "number" &&
+		Number.isInteger(kit.version) &&
+		kit.version >= 1 &&
+		(data.t0EpochMs === undefined ||
+			(typeof data.t0EpochMs === "number" &&
+				Number.isInteger(data.t0EpochMs) &&
+				data.t0EpochMs >= 0)) &&
+		(data.tzOffsetMinutes === undefined ||
+			(typeof data.tzOffsetMinutes === "number" &&
+				Number.isInteger(data.tzOffsetMinutes)))
+	);
+}
+
+function isDevicesRevoked(data: unknown): data is DevicesRevokedEventData {
+	return isPlainObject(data) && isDeviceCapability(data.capability);
+}
+
 /** Parses a frame the app receives from the host. */
 export function parseHostMessage(frame: unknown): Validation<HostMessage> {
 	if (!isPlainObject(frame)) return { ok: false, issues: ["not an object"] };
 	if ("event" in frame) {
-		if (frame.event === "sync.status" && isSyncStatus(frame.data))
-			return { ok: true, value: frame as unknown as HostEvent };
+		const valid =
+			(frame.event === "sync.status" && isSyncStatus(frame.data)) ||
+			(frame.event === "devices.state" && isDevicesState(frame.data)) ||
+			(frame.event === "devices.opened" && isDevicesOpened(frame.data)) ||
+			(frame.event === "devices.revoked" && isDevicesRevoked(frame.data));
+		if (valid) return { ok: true, value: frame as unknown as HostEvent };
 		return { ok: false, issues: ["unknown or malformed event"] };
 	}
 	if (typeof frame.id !== "string" || frame.id.length === 0)
@@ -350,7 +546,9 @@ export function parseHostMessage(frame: unknown): Validation<HostMessage> {
 		isPlainObject(frame.error) &&
 		isProtocolErrorCode(frame.error.code) &&
 		(frame.error.message === undefined ||
-			typeof frame.error.message === "string")
+			typeof frame.error.message === "string") &&
+		(frame.error.detail === undefined ||
+			nonEmptyString(frame.error.detail, MAX_ERROR_DETAIL_LENGTH))
 	)
 		return { ok: true, value: frame as unknown as HostResponse };
 	return { ok: false, issues: ["malformed response"] };
@@ -433,6 +631,19 @@ export function validateOpResult<Op extends ClientOp>(
 				result.accepted >= 0
 				? ok()
 				: bad("bad report result");
+		case "devices.open":
+			return isPlainObject(result) &&
+				(result.state === "prompt" || result.state === "acquiring")
+				? ok()
+				: bad("bad devices.open result");
+		case "catalog.list":
+			return isPlainObject(result) &&
+				Array.isArray(result.metrics) &&
+				Array.isArray(result.features) &&
+				(result.nextCursor === undefined ||
+					nonEmptyString(result.nextCursor, PROTOCOL_LIMITS.maxCursorLength))
+				? ok()
+				: bad("bad catalog page");
 		default:
 			return bad("unknown op");
 	}
