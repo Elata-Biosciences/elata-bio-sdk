@@ -47,6 +47,7 @@ docs.
 - `packages/app-metrics`: per-user metrics storage for sandboxed appstore apps
 - `packages/app-payments`: in-app purchases for sandboxed appstore apps
 - `packages/app-state`: per-user, per-app key-value storage for sandboxed appstore apps
+- `packages/contactlesskit`: client for the host-owned camera/microphone port — typed messages, tolerant parser, catalog types (not a release target yet)
 - `packages/biosignal-session`: local-first biosignal session recording — contracts, MessagePort wire protocol, Arrow IPC chunk encoding
 - `packages/biosignal-analytics`: local analytics over recorded biosignals — metric registry, WASM EEG window features, HRV/statistics, headline scores
 - `packages/create-elata-demo`: published scaffolder for demo apps
