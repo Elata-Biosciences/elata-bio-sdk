@@ -81,6 +81,7 @@ describe("catalog features", () => {
 		expect(readCatalogFeature({ ...base, labels: ["a", "b"] })).toEqual(base);
 		expect(readCatalogFeature({ ...base, labels: [{ axis: -1, names: ["a"] }] })).toEqual(base);
 		expect(readCatalogFeature({ ...base, labels: [{ axis: 0, names: [1] }] })).toEqual(base);
+		expect(readCatalogFeature({ ...base, labels: [{ axis: 2, names: ["a"] }] })).toEqual(base);
 	});
 
 	it("requires a capability on a feature kind", () => {
