@@ -16,8 +16,15 @@ describe("catalog metrics", () => {
 		});
 	});
 
-	it("accepts an empty unit string for unitless metrics", () => {
-		expect(readCatalogMetric({ id: "a", version: 1, unit: "", group: "g" })).not.toBeNull();
+	it("reads a null unit as dimensionless and keeps it null", () => {
+		expect(
+			readCatalogMetric({ id: "a", version: 1, unit: null, group: "g" }),
+		).toEqual({ id: "a", version: 1, unit: null, group: "g" });
+	});
+
+	it("rejects a missing or non-string unit", () => {
+		expect(readCatalogMetric({ id: "a", version: 1, group: "g" })).toBeNull();
+		expect(readCatalogMetric({ id: "a", version: 1, unit: 5, group: "g" })).toBeNull();
 	});
 
 	it("keeps optional fields and labels when valid, ignores them when not", () => {
@@ -50,6 +57,15 @@ describe("catalog features", () => {
 		expect(
 			readCatalogFeature({ kind: "k", kindVersion: 1, group: "g", shape: [33, 4] }),
 		).toEqual({ kind: "k", kindVersion: 1, group: "g", shape: [33, 4] });
+	});
+
+	it("reads labels as {axis, names}[] and ignores a flat list", () => {
+		const base = { kind: "k", kindVersion: 1, group: "g", shape: [3, 2] };
+		const labels = [{ axis: 0, names: ["a", "b", "c"] }, { axis: 1, names: ["x", "y"] }];
+		expect(readCatalogFeature({ ...base, labels })).toEqual({ ...base, labels });
+		expect(readCatalogFeature({ ...base, labels: ["a", "b"] })).toEqual(base);
+		expect(readCatalogFeature({ ...base, labels: [{ axis: -1, names: ["a"] }] })).toEqual(base);
+		expect(readCatalogFeature({ ...base, labels: [{ axis: 0, names: [1] }] })).toEqual(base);
 	});
 
 	it("rejects empty or non-positive shapes", () => {

@@ -4,8 +4,9 @@ Client for the camera and microphone port that the Elata host gives to a
 sandboxed app. The host owns the sensors. An app receives plain data over a
 `MessagePort`: derived readings, never frames, pixels or audio samples.
 
-> Status: first prerelease surface. The envelope (`proto` and `type`) and the
-> field names follow the current design and may change before 1.0.
+> Status: first prerelease surface. The message and catalog fields follow the
+> camera port design as written today (see "Wire format" below). That design is
+> still a draft, so fields may change before 1.0.
 
 ## What is here
 
@@ -23,16 +24,29 @@ sandboxed app. The host owns the sensors. An app receives plain data over a
 ## Rules the client follows
 
 - **Plain data only.** No binary values cross the port. `features` carries at
-  most `MAX_FEATURE_VALUES` finite numbers.
+  most `MAX_FEATURE_VALUES` entries, each a finite number or `null`.
 - **Time.** `tMs` is on the host's clock and is 0 when the device session
   opened. `seq` starts at 1 per session; a gap means the host coalesced
   messages (`seqGap` counts them). Rates are maximums, so do not depend on an
   exact cadence.
-- **Evidence.** A `metric`, `features` or `reading` message may carry
-  `evidence` (`status`, `claimLevel`). The host sets it. Treat values you do
+- **Evidence.** Every `metric` carries `evidence` (`status`, `claimLevel`), and
+  `features` and `reading` messages may. The host sets it. Treat values you do
   not know as "not validated".
 - **No id list.** Metric ids, labels and feature kinds come from the catalog at
   runtime. This package holds none of them.
+
+## Wire format
+
+- `metric`: `{seq, metricId, metricVersion, tMs, windowMs, value | null,
+  exclusionReason?, quality, coverage, confidence?, evidence}`. The window is
+  `[tMs - windowMs, tMs]`. `value` is `null` for an excluded window.
+- `features`: `{seq, kind, kindVersion, tMs, shape, data}`. `data` is flattened
+  row-major over `shape`, so `data.length` is the product of `shape`. A `null`
+  entry is a value that is absent. Class labels are not in the stream: read
+  them from the catalog, keyed by `kind` and `kindVersion`.
+- `guidance`: `seq` and `tMs` are optional.
+- Catalog: a metric `unit` of `null` means dimensionless. A feature's `labels`
+  are `{axis, names}[]`, one entry per axis that is a list of names.
 
 ## Usage
 
@@ -42,7 +56,7 @@ import { subscribeCameraPort } from "@elata-biosciences/camerakit";
 const stop = subscribeCameraPort(port, {
 	live: (m) => render(m.heartRate, m.quality),
 	beat: (m) => pulse(m.ibiMs),
-	metric: (m) => show(m.id, m.value),
+	metric: (m) => show(m.metricId, m.value),
 });
 // later
 stop();

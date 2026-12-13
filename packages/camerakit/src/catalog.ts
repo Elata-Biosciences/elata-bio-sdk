@@ -11,7 +11,8 @@ export const MAX_CATALOG_LIMIT = 500;
 export interface CatalogMetric {
 	id: string;
 	version: number;
-	unit: string;
+	/** Null means dimensionless. */
+	unit: string | null;
 	group: string;
 	measurementClass?: string;
 	evidenceBasis?: string;
@@ -21,13 +22,19 @@ export interface CatalogMetric {
 	labels?: string[];
 }
 
+/** Names for one axis of a feature's `shape`, in the order of that axis. */
+export interface AxisLabels {
+	axis: number;
+	names: string[];
+}
+
 export interface CatalogFeature {
 	kind: string;
 	kindVersion: number;
 	group: string;
 	/** Dimensions of one frame of values, for example `[52]` or `[33, 4]`. */
 	shape: number[];
-	labels?: string[];
+	labels?: AxisLabels[];
 }
 
 export interface CatalogRequest {
@@ -56,13 +63,32 @@ function optString(raw: Obj, key: string): string | undefined {
 function readLabels(v: unknown): string[] | undefined {
 	return Array.isArray(v) && v.every(nonEmpty) ? v.slice() : undefined;
 }
+function readAxisLabels(v: unknown): AxisLabels[] | undefined {
+	if (!Array.isArray(v)) return undefined;
+	const out: AxisLabels[] = [];
+	for (const entry of v) {
+		if (!isObj(entry)) return undefined;
+		const { axis } = entry;
+		const names = readLabels(entry.names);
+		if (
+			typeof axis !== "number" ||
+			!Number.isInteger(axis) ||
+			axis < 0 ||
+			!names
+		) {
+			return undefined;
+		}
+		out.push({ axis, names });
+	}
+	return out;
+}
 
 export function readCatalogMetric(v: unknown): CatalogMetric | null {
 	if (
 		!isObj(v) ||
 		!nonEmpty(v.id) ||
 		!version(v.version) ||
-		typeof v.unit !== "string" ||
+		(v.unit !== null && typeof v.unit !== "string") ||
 		!nonEmpty(v.group)
 	) {
 		return null;
@@ -106,7 +132,7 @@ export function readCatalogFeature(v: unknown): CatalogFeature | null {
 		group: v.group,
 		shape: v.shape.slice(),
 	};
-	const labels = readLabels(v.labels);
+	const labels = readAxisLabels(v.labels);
 	if (labels) out.labels = labels;
 	return out;
 }

@@ -28,6 +28,7 @@ export {
 	readCatalogMetric,
 } from "./catalog";
 export type {
+	AxisLabels,
 	CatalogFeature,
 	CatalogMetric,
 	CatalogPage,
