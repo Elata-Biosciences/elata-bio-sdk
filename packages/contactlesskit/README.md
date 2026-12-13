@@ -1,4 +1,4 @@
-# @elata-biosciences/camerakit
+# @elata-biosciences/contactlesskit
 
 Client for the camera and microphone port that the Elata host gives to a
 sandboxed app. The host owns the sensors. An app receives plain data over a
@@ -51,7 +51,7 @@ sandboxed app. The host owns the sensors. An app receives plain data over a
 ## Usage
 
 ```ts
-import { subscribeCameraPort } from "@elata-biosciences/camerakit";
+import { subscribeCameraPort } from "@elata-biosciences/contactlesskit";
 
 const stop = subscribeCameraPort(port, {
 	live: (m) => render(m.heartRate, m.quality),

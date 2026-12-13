@@ -87,7 +87,7 @@ no backend or wallet access and talk to the parent frame over `postMessage`:
 Use these when writing or hosting a sandboxed appstore app, never for direct
 device access.
 
-### `packages/camerakit`
+### `packages/contactlesskit`
 
 The **client for the host-owned camera and microphone port**. The host owns the
 sensors; an app gets typed plain-data messages (`live`, `beat`, `metric`,

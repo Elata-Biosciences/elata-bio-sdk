@@ -167,8 +167,8 @@ jobs:
       - name: Run all unit tests
         run: pnpm test
 
-      - name: Run camerakit tests
-        run: pnpm --filter @elata-biosciences/camerakit test
+      - name: Run contactlesskit tests
+        run: pnpm --filter @elata-biosciences/contactlesskit test
 
       - name: Install Playwright browsers
         run: pnpm --dir packages/rppg-web exec playwright install --with-deps

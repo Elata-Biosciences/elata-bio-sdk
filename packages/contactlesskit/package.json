@@ -1,5 +1,5 @@
 {
-	"name": "@elata-biosciences/camerakit",
+	"name": "@elata-biosciences/contactlesskit",
 	"version": "0.0.1",
 	"description": "Client for the host-owned camera and microphone port in sandboxed Elata apps: typed messages, tolerant parsing and catalog types",
 	"license": "MIT",
@@ -7,7 +7,7 @@
 	"repository": {
 		"type": "git",
 		"url": "https://github.com/Elata-Biosciences/elata-bio-sdk.git",
-		"directory": "packages/camerakit"
+		"directory": "packages/contactlesskit"
 	},
 	"homepage": "https://github.com/Elata-Biosciences/elata-bio-sdk#readme",
 	"bugs": "https://github.com/Elata-Biosciences/elata-bio-sdk/issues",
