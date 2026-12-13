@@ -1,12 +1,16 @@
 export {
-	CAMERA_PROTOCOL,
+	CAMERA_MESSAGE_TYPES,
+	CONTACTLESS_PROTOCOL,
 	MAX_FEATURE_VALUES,
 	MESSAGE_TYPES,
+	MICROPHONE_FEATURE_KINDS,
+	MICROPHONE_MESSAGE_TYPES,
+	PORT_MESSAGE_TYPES,
 } from "./protocol";
 export type {
 	BeatMessage,
-	CameraMessage,
-	CameraMessageType,
+	ContactlessMessage,
+	ContactlessMessageType,
 	Evidence,
 	FaceBox,
 	FeaturesMessage,
@@ -14,11 +18,13 @@ export type {
 	LiveMessage,
 	MetricMessage,
 	MetricValue,
+	PortCapability,
+	PortMessageType,
 	ReadingMessage,
 	StateMessage,
 } from "./protocol";
-export { parseCameraMessage, seqGap } from "./parse";
-export { subscribeCameraPort } from "./port";
+export { parseContactlessMessage, seqGap } from "./parse";
+export { subscribeContactlessPort } from "./port";
 export type { Handlers, PortLike } from "./port";
 export {
 	MAX_CATALOG_LIMIT,
@@ -29,6 +35,7 @@ export {
 } from "./catalog";
 export type {
 	AxisLabels,
+	CatalogCapability,
 	CatalogFeature,
 	CatalogMetric,
 	CatalogPage,

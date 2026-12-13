@@ -1,13 +1,16 @@
 import {
-	CAMERA_PROTOCOL,
+	CONTACTLESS_PROTOCOL,
 	MAX_FEATURE_VALUES,
-	type CameraMessage,
+	MICROPHONE_FEATURE_KINDS,
+	PORT_MESSAGE_TYPES,
+	type ContactlessMessage,
 	type Evidence,
 	type FaceBox,
 	type FeaturesMessage,
 	type GuidanceMessage,
 	type MetricMessage,
 	type MetricValue,
+	type PortCapability,
 	type ReadingMessage,
 } from "./protocol";
 
@@ -38,15 +41,6 @@ function numberOrNull(v: unknown): number | null | undefined {
 function unitOrNull(v: unknown): number | null | undefined {
 	if (v === null) return null;
 	return isUnit(v) ? v : undefined;
-}
-
-/** `undefined` when absent, `null` when present but invalid. */
-function optional<T>(
-	v: unknown,
-	guard: (x: unknown) => x is T,
-): T | null | undefined {
-	if (v === undefined) return undefined;
-	return guard(v) ? v : null;
 }
 
 function readEvidence(v: unknown): Evidence | undefined {
@@ -87,31 +81,35 @@ function withEvidence<T extends object>(
 	return evidence ? { ...msg, evidence } : msg;
 }
 
-/**
- * Read one message from the port. Returns `null` for anything that is not a
- * well-formed message of this protocol: another protocol, an unknown `type`,
- * or a known type with a missing or invalid required field. Never throws.
- * Unknown extra fields are dropped.
- */
-export function parseCameraMessage(data: unknown): CameraMessage | null {
-	if (!isObj(data) || data.proto !== CAMERA_PROTOCOL) return null;
-	const proto = CAMERA_PROTOCOL;
+function readMessage(data: unknown): ContactlessMessage | null {
+	if (!isObj(data) || data.proto !== CONTACTLESS_PROTOCOL) return null;
+	const proto = CONTACTLESS_PROTOCOL;
 
 	switch (data.type) {
 		case "state": {
-			if (!isNonEmptyString(data.state)) return null;
-			return { proto, type: "state", state: data.state };
+			if (
+				!isSeq(data.seq) ||
+				!isTime(data.tMs) ||
+				!isNonEmptyString(data.state)
+			) {
+				return null;
+			}
+			return {
+				proto,
+				type: "state",
+				seq: data.seq,
+				tMs: data.tMs,
+				state: data.state,
+			};
 		}
 		case "guidance": {
 			const faceBox = readFaceBox(data.faceBox);
 			const light = isObj(data.light) ? data.light : null;
 			const face = light ? unitOrNull(light.face) : undefined;
 			const scene = light ? unitOrNull(light.scene) : undefined;
-			const seq = optional(data.seq, isSeq);
-			const tMs = optional(data.tMs, isTime);
 			if (
-				seq === null ||
-				tMs === null ||
+				!isSeq(data.seq) ||
+				!isTime(data.tMs) ||
 				!isNonEmptyString(data.framingCode) ||
 				!isNonEmptyString(data.motionCode) ||
 				faceBox === undefined ||
@@ -124,14 +122,14 @@ export function parseCameraMessage(data: unknown): CameraMessage | null {
 			const guidance: GuidanceMessage = {
 				proto,
 				type: "guidance",
+				seq: data.seq,
+				tMs: data.tMs,
 				framingCode: data.framingCode,
 				motionCode: data.motionCode,
 				faceBox,
 				light: { face, scene },
 				stall: data.stall,
 			};
-			if (seq !== undefined) guidance.seq = seq;
-			if (tMs !== undefined) guidance.tMs = tMs;
 			return guidance;
 		}
 		case "live": {
@@ -267,6 +265,35 @@ export function parseCameraMessage(data: unknown): CameraMessage | null {
 		default:
 			return null;
 	}
+}
+
+/**
+ * Read one message from a port. Returns `null` for anything that is not a
+ * well-formed message of this protocol: another protocol, an unknown `type`,
+ * or a known type with a missing or invalid required field (`seq` and `tMs`
+ * are required on every type). Never throws. Unknown extra fields are dropped.
+ *
+ * Pass `capability` to read a specific port. A type that does not belong on
+ * that port is ignored (`null`), and the microphone port also drops any
+ * `features` kind outside `MICROPHONE_FEATURE_KINDS`. Without `capability`
+ * every known type is read.
+ */
+export function parseContactlessMessage(
+	data: unknown,
+	capability?: PortCapability,
+): ContactlessMessage | null {
+	const message = readMessage(data);
+	if (!message || capability === undefined) return message;
+	const allowed: readonly string[] = PORT_MESSAGE_TYPES[capability] ?? [];
+	if (!allowed.includes(message.type)) return null;
+	if (
+		capability === "microphone" &&
+		message.type === "features" &&
+		!(MICROPHONE_FEATURE_KINDS as readonly string[]).includes(message.kind)
+	) {
+		return null;
+	}
+	return message;
 }
 
 /**

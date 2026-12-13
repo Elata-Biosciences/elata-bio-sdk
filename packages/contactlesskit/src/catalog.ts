@@ -8,9 +8,17 @@
 /** Largest page the host serves. Ask for less; the host may return fewer. */
 export const MAX_CATALOG_LIMIT = 500;
 
+/**
+ * The sensor an entry needs, which tells an app which port to open. Open
+ * vocabulary: `camera` and `microphone` today, more device capabilities later.
+ * Read it from here; never infer it from the id or a group-name prefix.
+ */
+export type CatalogCapability = "camera" | "microphone" | (string & {});
+
 export interface CatalogMetric {
 	id: string;
 	version: number;
+	capability: CatalogCapability;
 	/** Null means dimensionless. */
 	unit: string | null;
 	group: string;
@@ -31,6 +39,7 @@ export interface AxisLabels {
 export interface CatalogFeature {
 	kind: string;
 	kindVersion: number;
+	capability: CatalogCapability;
 	group: string;
 	/** Dimensions of one frame of values, for example `[52]` or `[33, 4]`. */
 	shape: number[];
@@ -88,6 +97,7 @@ export function readCatalogMetric(v: unknown): CatalogMetric | null {
 		!isObj(v) ||
 		!nonEmpty(v.id) ||
 		!version(v.version) ||
+		!nonEmpty(v.capability) ||
 		(v.unit !== null && typeof v.unit !== "string") ||
 		!nonEmpty(v.group)
 	) {
@@ -96,6 +106,7 @@ export function readCatalogMetric(v: unknown): CatalogMetric | null {
 	const out: CatalogMetric = {
 		id: v.id,
 		version: v.version,
+		capability: v.capability,
 		unit: v.unit,
 		group: v.group,
 	};
@@ -119,6 +130,7 @@ export function readCatalogFeature(v: unknown): CatalogFeature | null {
 		!isObj(v) ||
 		!nonEmpty(v.kind) ||
 		!version(v.kindVersion) ||
+		!nonEmpty(v.capability) ||
 		!nonEmpty(v.group) ||
 		!Array.isArray(v.shape) ||
 		v.shape.length === 0 ||
@@ -129,6 +141,7 @@ export function readCatalogFeature(v: unknown): CatalogFeature | null {
 	const out: CatalogFeature = {
 		kind: v.kind,
 		kindVersion: v.kindVersion,
+		capability: v.capability,
 		group: v.group,
 		shape: v.shape.slice(),
 	};

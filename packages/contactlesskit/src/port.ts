@@ -1,5 +1,9 @@
-import { parseCameraMessage } from "./parse";
-import type { CameraMessage, CameraMessageType } from "./protocol";
+import { parseContactlessMessage } from "./parse";
+import type {
+	ContactlessMessage,
+	PortCapability,
+	PortMessageType,
+} from "./protocol";
 
 /** The part of `MessagePort` the client needs. */
 export interface PortLike {
@@ -14,27 +18,32 @@ export interface PortLike {
 	start?: () => void;
 }
 
-export type Handlers = {
-	[K in CameraMessageType]?: (
-		message: Extract<CameraMessage, { type: K }>,
+export type Handlers<C extends PortCapability = PortCapability> = {
+	[K in PortMessageType<C>]?: (
+		message: Extract<ContactlessMessage, { type: K }>,
 	) => void;
 };
 
 /**
- * Deliver the port's messages to typed handlers. Messages that are not part
- * of the protocol are ignored. A handler that throws does not stop delivery
- * of later messages. Returns a function that stops listening.
+ * Deliver one port's messages to typed handlers. `capability` says which port
+ * this is, so a message type that does not belong on it is ignored. Messages
+ * that are not part of the protocol are ignored too. A handler that throws
+ * does not stop delivery of later messages. Returns a function that stops
+ * listening.
  */
-export function subscribeCameraPort(
+export function subscribeContactlessPort<C extends PortCapability>(
 	port: PortLike,
-	handlers: Handlers,
+	capability: C,
+	handlers: Handlers<C>,
 ): () => void {
 	const listener = (event: { data: unknown }) => {
-		const message = parseCameraMessage(event.data);
+		const message = parseContactlessMessage(event.data, capability);
 		if (!message) return;
-		const handler = handlers[message.type] as
-			| ((m: CameraMessage) => void)
-			| undefined;
+		const table = handlers as unknown as Record<
+			string,
+			((m: ContactlessMessage) => void) | undefined
+		>;
+		const handler = table[message.type];
 		if (!handler) return;
 		try {
 			handler(message);
