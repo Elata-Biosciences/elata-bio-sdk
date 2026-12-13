@@ -1,7 +1,7 @@
 {
 	"name": "@elata-biosciences/contactlesskit",
 	"version": "0.0.1",
-	"description": "Client for the host-owned camera and microphone ports in sandboxed Elata apps: typed messages, tolerant parsing and catalog types",
+	"description": "Client for the host-owned camera and microphone ports in sandboxed Elata apps: open a port, typed messages, tolerant parsing and catalog reading; the standalone host side is in the ./host entry",
 	"license": "MIT",
 	"author": "Elata",
 	"repository": {
@@ -23,6 +23,10 @@
 		".": {
 			"types": "./dist/index.d.ts",
 			"import": "./dist/index.js"
+		},
+		"./host": {
+			"types": "./dist/host/index.d.ts",
+			"import": "./dist/host/index.js"
 		}
 	},
 	"files": ["dist", "README.md"],
@@ -41,9 +45,18 @@
 		"prepack": "pnpm run prepare:publish && pnpm run verify:publish"
 	},
 	"devDependencies": {
+		"@elata-biosciences/app-sdk": "workspace:*",
 		"@types/jest": "29.5.14",
 		"jest": "29.7.0",
 		"ts-jest": "29.4.4",
 		"typescript": "5.9.3"
+	},
+	"peerDependencies": {
+		"@elata-biosciences/app-sdk": "workspace:^"
+	},
+	"peerDependenciesMeta": {
+		"@elata-biosciences/app-sdk": {
+			"optional": true
+		}
 	}
 }

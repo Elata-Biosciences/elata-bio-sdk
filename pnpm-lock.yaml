@@ -157,6 +157,9 @@ importers:
 
   packages/contactlesskit:
     devDependencies:
+      '@elata-biosciences/app-sdk':
+        specifier: workspace:*
+        version: link:../app-sdk
       '@types/jest':
         specifier: 29.5.14
         version: 29.5.14

@@ -6,10 +6,12 @@ export {
 	MICROPHONE_FEATURE_KINDS,
 	MICROPHONE_MESSAGE_TYPES,
 	PORT_MESSAGE_TYPES,
+	STANDALONE_PORT_MESSAGE,
 } from "./protocol";
 export type {
 	BeatMessage,
 	ContactlessMessage,
+	ContactlessObservation,
 	ContactlessMessageType,
 	Evidence,
 	FaceBox,
@@ -41,3 +43,20 @@ export type {
 	CatalogPage,
 	CatalogRequest,
 } from "./catalog";
+export { ContactlessError } from "./errors";
+export { loadCatalog, observedAtFor, openContactless } from "./device";
+export type {
+	ContactlessSession,
+	DeviceStateInfo,
+	LoadCatalogOptions,
+	LoadedCatalog,
+	ObservedAt,
+	OpenContactlessOptions,
+	PortInfo,
+} from "./device";
+export { receiveStandalonePort } from "./standalone";
+export type {
+	HandoffEvent,
+	PortHandoffTarget,
+	ReceiveStandalonePortOptions,
+} from "./standalone";

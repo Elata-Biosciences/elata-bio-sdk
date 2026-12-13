@@ -4,6 +4,7 @@ import {
 	MICROPHONE_FEATURE_KINDS,
 	PORT_MESSAGE_TYPES,
 	type ContactlessMessage,
+	type ContactlessObservation,
 	type Evidence,
 	type FaceBox,
 	type FeaturesMessage,
@@ -41,6 +42,24 @@ function numberOrNull(v: unknown): number | null | undefined {
 function unitOrNull(v: unknown): number | null | undefined {
 	if (v === null) return null;
 	return isUnit(v) ? v : undefined;
+}
+
+const OBSERVATION_SCHEMA = "elata.metric-observation/v1";
+
+/**
+ * A light check that the value is shaped like an observation: the schema, the
+ * ids, and a finite number or null value. The host writes it; the full check
+ * (`validateMetricObservation` in app-sdk) is the app's to run before it stores
+ * the value.
+ */
+function readObservation(v: unknown): ContactlessObservation | undefined {
+	if (!isObj(v) || v.schema !== OBSERVATION_SCHEMA) return undefined;
+	if (!isNonEmptyString(v.observationId) || !isNonEmptyString(v.metricId)) {
+		return undefined;
+	}
+	if (!isNonEmptyString(v.metricVersion)) return undefined;
+	if (v.value !== null && !isFiniteNumber(v.value)) return undefined;
+	return v as unknown as ContactlessObservation;
 }
 
 function readEvidence(v: unknown): Evidence | undefined {
@@ -250,7 +269,8 @@ function readMessage(data: unknown): ContactlessMessage | null {
 			return withEvidence(msg, data);
 		}
 		case "reading": {
-			if (!isSeq(data.seq) || !isTime(data.tMs) || !("observation" in data)) {
+			const observation = readObservation(data.observation);
+			if (!isSeq(data.seq) || !isTime(data.tMs) || !observation) {
 				return null;
 			}
 			const msg: ReadingMessage = {
@@ -258,7 +278,7 @@ function readMessage(data: unknown): ContactlessMessage | null {
 				type: "reading",
 				seq: data.seq,
 				tMs: data.tMs,
-				observation: data.observation,
+				observation,
 			};
 			return withEvidence(msg, data);
 		}
