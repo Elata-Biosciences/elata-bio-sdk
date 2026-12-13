@@ -1,6 +1,12 @@
-import { parseCameraMessage, seqGap, MAX_FEATURE_VALUES } from "../index";
+import {
+	MAX_FEATURE_VALUES,
+	MICROPHONE_FEATURE_KINDS,
+	PORT_MESSAGE_TYPES,
+	parseContactlessMessage,
+	seqGap,
+} from "../index";
 
-const P = "elata.camera/1";
+const P = "elata.contactless/1";
 
 const live = {
 	proto: P,
@@ -16,25 +22,25 @@ const live = {
 	readingTier: "stable",
 };
 
-describe("parseCameraMessage", () => {
+describe("parseContactlessMessage", () => {
 	it("reads a live message", () => {
-		expect(parseCameraMessage(live)).toEqual(live);
+		expect(parseContactlessMessage(live)).toEqual(live);
 	});
 
 	it("keeps hrvRmssd null until ready", () => {
-		expect(parseCameraMessage(live)).toMatchObject({ hrvRmssd: null });
+		expect(parseContactlessMessage(live)).toMatchObject({ hrvRmssd: null });
 	});
 
 	it("rejects out-of-range quality and non-finite numbers", () => {
-		expect(parseCameraMessage({ ...live, quality: 1.2 })).toBeNull();
-		expect(parseCameraMessage({ ...live, heartRate: Number.NaN })).toBeNull();
-		expect(parseCameraMessage({ ...live, heartRate: Number.POSITIVE_INFINITY })).toBeNull();
+		expect(parseContactlessMessage({ ...live, quality: 1.2 })).toBeNull();
+		expect(parseContactlessMessage({ ...live, heartRate: Number.NaN })).toBeNull();
+		expect(parseContactlessMessage({ ...live, heartRate: Number.POSITIVE_INFINITY })).toBeNull();
 	});
 
 	it("reads a beat and rejects a zero interval", () => {
 		const beat = { proto: P, type: "beat", seq: 1, tMs: 800, ibiMs: 812, confidence: 0.9 };
-		expect(parseCameraMessage(beat)).toEqual(beat);
-		expect(parseCameraMessage({ ...beat, ibiMs: 0 })).toBeNull();
+		expect(parseContactlessMessage(beat)).toEqual(beat);
+		expect(parseContactlessMessage({ ...beat, ibiMs: 0 })).toBeNull();
 	});
 
 	it("reads guidance with a null face box", () => {
@@ -49,34 +55,88 @@ describe("parseCameraMessage", () => {
 			light: { face: 0.6, scene: null },
 			stall: false,
 		};
-		expect(parseCameraMessage(g)).toEqual(g);
-		expect(parseCameraMessage({ ...g, faceBox: { x: 2, y: 0, w: 1, h: 1 } })).toBeNull();
+		expect(parseContactlessMessage(g)).toEqual(g);
+		expect(parseContactlessMessage({ ...g, faceBox: { x: 2, y: 0, w: 1, h: 1 } })).toBeNull();
 	});
 
-	it("reads guidance with no seq or tMs, as the design table lists it", () => {
+	it("requires seq and tMs on guidance", () => {
 		const g = {
 			proto: P,
 			type: "guidance",
+			seq: 3,
+			tMs: 40,
 			framingCode: "ok",
 			motionCode: "still",
 			faceBox: { x: 0.2, y: 0.2, w: 0.5, h: 0.6 },
 			light: { face: 0.6, scene: 0.4 },
 			stall: false,
 		};
-		expect(parseCameraMessage(g)).toEqual(g);
-		expect(parseCameraMessage({ ...g, seq: 3, tMs: 40 })).toMatchObject({
-			seq: 3,
-			tMs: 40,
-		});
-		expect(parseCameraMessage({ ...g, seq: "3" })).toBeNull();
+		expect(parseContactlessMessage(g)).toEqual(g);
+		expect(parseContactlessMessage({ ...g, seq: undefined })).toBeNull();
+		expect(parseContactlessMessage({ ...g, tMs: undefined })).toBeNull();
+		expect(parseContactlessMessage({ ...g, seq: "3" })).toBeNull();
+		expect(parseContactlessMessage({ ...g, seq: 0 })).toBeNull();
+		expect(parseContactlessMessage({ ...g, tMs: -1 })).toBeNull();
 	});
 
 	it("reads state codes it has never seen", () => {
-		expect(parseCameraMessage({ proto: P, type: "state", state: "brand_new_state" })).toEqual({
+		const state = {
 			proto: P,
 			type: "state",
+			seq: 1,
+			tMs: 0,
 			state: "brand_new_state",
-		});
+		};
+		expect(parseContactlessMessage(state)).toEqual(state);
+	});
+
+	it("requires seq and tMs on state", () => {
+		const state = { proto: P, type: "state", seq: 1, tMs: 0, state: "acquiring" };
+		expect(parseContactlessMessage(state)).not.toBeNull();
+		expect(parseContactlessMessage({ ...state, seq: undefined })).toBeNull();
+		expect(parseContactlessMessage({ ...state, tMs: undefined })).toBeNull();
+		expect(parseContactlessMessage({ ...state, seq: 0 })).toBeNull();
+		expect(parseContactlessMessage({ ...state, state: "" })).toBeNull();
+	});
+
+	it("requires seq and tMs on every message type", () => {
+		const base = {
+			live,
+			beat: { proto: P, type: "beat", seq: 1, tMs: 800, ibiMs: 812, confidence: 0.9 },
+			metric: {
+				proto: P,
+				type: "metric",
+				seq: 1,
+				tMs: 0,
+				metricId: "a.b",
+				metricVersion: 1,
+				windowMs: 1000,
+				value: 1,
+				quality: 1,
+				coverage: 1,
+				evidence: { status: "experimental", claimLevel: "no-claim" },
+			},
+			features: {
+				proto: P,
+				type: "features",
+				seq: 1,
+				tMs: 0,
+				kind: "k",
+				kindVersion: 1,
+				shape: [1],
+				data: [0],
+			},
+			reading: { proto: P, type: "reading", seq: 1, tMs: 0, observation: {} },
+		};
+		for (const msg of Object.values(base)) {
+			expect(parseContactlessMessage(msg)).not.toBeNull();
+			expect(parseContactlessMessage({ ...msg, seq: undefined })).toBeNull();
+			expect(parseContactlessMessage({ ...msg, tMs: undefined })).toBeNull();
+		}
+	});
+
+	it("does not read the retired camera protocol id", () => {
+		expect(parseContactlessMessage({ ...live, proto: "elata.camera/1" })).toBeNull();
 	});
 
 	it("reads a metric exactly as the design writes it", () => {
@@ -94,7 +154,7 @@ describe("parseCameraMessage", () => {
 			confidence: 0.6,
 			evidence: { status: "some-future-status", claimLevel: "no-claim" },
 		};
-		expect(parseCameraMessage(m)).toEqual(m);
+		expect(parseContactlessMessage(m)).toEqual(m);
 	});
 
 	it("reads an excluded metric: null value with a reason and no confidence", () => {
@@ -112,7 +172,7 @@ describe("parseCameraMessage", () => {
 			coverage: 0.1,
 			evidence: { status: "unvalidated", claimLevel: "no-claim" },
 		};
-		const out = parseCameraMessage(m);
+		const out = parseContactlessMessage(m);
 		expect(out).toEqual(m);
 		expect(out).not.toHaveProperty("confidence");
 	});
@@ -131,15 +191,15 @@ describe("parseCameraMessage", () => {
 			coverage: 1,
 			evidence: { status: "experimental", claimLevel: "no-claim" },
 		};
-		expect(parseCameraMessage(m)).not.toBeNull();
-		expect(parseCameraMessage({ ...m, evidence: undefined })).toBeNull();
-		expect(parseCameraMessage({ ...m, evidence: { status: 5 } })).toBeNull();
-		expect(parseCameraMessage({ ...m, metricId: undefined })).toBeNull();
-		expect(parseCameraMessage({ ...m, metricVersion: 0 })).toBeNull();
-		expect(parseCameraMessage({ ...m, windowMs: undefined })).toBeNull();
-		expect(parseCameraMessage({ ...m, quality: 2 })).toBeNull();
-		expect(parseCameraMessage({ ...m, coverage: undefined })).toBeNull();
-		expect(parseCameraMessage({ ...m, value: { x: 1 } })).toBeNull();
+		expect(parseContactlessMessage(m)).not.toBeNull();
+		expect(parseContactlessMessage({ ...m, evidence: undefined })).toBeNull();
+		expect(parseContactlessMessage({ ...m, evidence: { status: 5 } })).toBeNull();
+		expect(parseContactlessMessage({ ...m, metricId: undefined })).toBeNull();
+		expect(parseContactlessMessage({ ...m, metricVersion: 0 })).toBeNull();
+		expect(parseContactlessMessage({ ...m, windowMs: undefined })).toBeNull();
+		expect(parseContactlessMessage({ ...m, quality: 2 })).toBeNull();
+		expect(parseContactlessMessage({ ...m, coverage: undefined })).toBeNull();
+		expect(parseContactlessMessage({ ...m, value: { x: 1 } })).toBeNull();
 	});
 
 	it("reads features exactly as the design writes them, nulls included", () => {
@@ -153,7 +213,7 @@ describe("parseCameraMessage", () => {
 			shape: [2, 3],
 			data: [1, 0.5, -2, null, null, null],
 		};
-		expect(parseCameraMessage(f)).toEqual(f);
+		expect(parseContactlessMessage(f)).toEqual(f);
 	});
 
 	it("requires data.length to equal the product of shape", () => {
@@ -167,14 +227,14 @@ describe("parseCameraMessage", () => {
 			shape: [2, 2],
 			data: [1, 2, 3, 4],
 		};
-		expect(parseCameraMessage(f)).not.toBeNull();
-		expect(parseCameraMessage({ ...f, data: [1, 2, 3] })).toBeNull();
-		expect(parseCameraMessage({ ...f, data: [1, 2, 3, 4, 5] })).toBeNull();
-		expect(parseCameraMessage({ ...f, shape: [] })).toBeNull();
-		expect(parseCameraMessage({ ...f, shape: [4, 0] })).toBeNull();
-		expect(parseCameraMessage({ ...f, shape: [1.5, 2] })).toBeNull();
-		expect(parseCameraMessage({ ...f, shape: undefined })).toBeNull();
-		expect(parseCameraMessage({ ...f, kindVersion: undefined })).toBeNull();
+		expect(parseContactlessMessage(f)).not.toBeNull();
+		expect(parseContactlessMessage({ ...f, data: [1, 2, 3] })).toBeNull();
+		expect(parseContactlessMessage({ ...f, data: [1, 2, 3, 4, 5] })).toBeNull();
+		expect(parseContactlessMessage({ ...f, shape: [] })).toBeNull();
+		expect(parseContactlessMessage({ ...f, shape: [4, 0] })).toBeNull();
+		expect(parseContactlessMessage({ ...f, shape: [1.5, 2] })).toBeNull();
+		expect(parseContactlessMessage({ ...f, shape: undefined })).toBeNull();
+		expect(parseContactlessMessage({ ...f, kindVersion: undefined })).toBeNull();
 	});
 
 	it("keeps features plain: finite numbers or null, and bounded", () => {
@@ -188,23 +248,23 @@ describe("parseCameraMessage", () => {
 			shape: [2],
 			data: [0, 1.5],
 		};
-		expect(parseCameraMessage({ ...f, data: [1, "2"] })).toBeNull();
-		expect(parseCameraMessage({ ...f, data: [1, Number.NaN] })).toBeNull();
-		expect(parseCameraMessage({ ...f, data: new Float32Array(2) })).toBeNull();
+		expect(parseContactlessMessage({ ...f, data: [1, "2"] })).toBeNull();
+		expect(parseContactlessMessage({ ...f, data: [1, Number.NaN] })).toBeNull();
+		expect(parseContactlessMessage({ ...f, data: new Float32Array(2) })).toBeNull();
 		const big = { ...f, shape: [MAX_FEATURE_VALUES + 1] };
 		expect(
-			parseCameraMessage({ ...big, data: new Array(MAX_FEATURE_VALUES + 1).fill(0) }),
+			parseContactlessMessage({ ...big, data: new Array(MAX_FEATURE_VALUES + 1).fill(0) }),
 		).toBeNull();
 		const max = { ...f, shape: [MAX_FEATURE_VALUES] };
 		expect(
-			parseCameraMessage({ ...max, data: new Array(MAX_FEATURE_VALUES).fill(0) }),
+			parseContactlessMessage({ ...max, data: new Array(MAX_FEATURE_VALUES).fill(0) }),
 		).not.toBeNull();
 	});
 
 	it("does not alias the host's data or shape arrays", () => {
 		const data = [1, 2];
 		const shape = [2];
-		const out = parseCameraMessage({
+		const out = parseContactlessMessage({
 			proto: P,
 			type: "features",
 			seq: 1,
@@ -221,27 +281,125 @@ describe("parseCameraMessage", () => {
 
 	it("reads a reading and keeps the observation untyped", () => {
 		const r = { proto: P, type: "reading", seq: 9, tMs: 30000, observation: { anything: [1] } };
-		expect(parseCameraMessage(r)).toEqual(r);
-		expect(parseCameraMessage({ proto: P, type: "reading", seq: 9, tMs: 0 })).toBeNull();
+		expect(parseContactlessMessage(r)).toEqual(r);
+		expect(parseContactlessMessage({ proto: P, type: "reading", seq: 9, tMs: 0 })).toBeNull();
 	});
 
 	it("ignores unknown message types, other protocols and non-objects", () => {
-		expect(parseCameraMessage({ proto: P, type: "from_the_future", seq: 1 })).toBeNull();
-		expect(parseCameraMessage({ proto: "other/1", type: "live" })).toBeNull();
-		expect(parseCameraMessage(null)).toBeNull();
-		expect(parseCameraMessage("live")).toBeNull();
-		expect(parseCameraMessage([live])).toBeNull();
-		expect(parseCameraMessage(new ArrayBuffer(8))).toBeNull();
+		expect(parseContactlessMessage({ proto: P, type: "from_the_future", seq: 1 })).toBeNull();
+		expect(parseContactlessMessage({ proto: "other/1", type: "live" })).toBeNull();
+		expect(parseContactlessMessage(null)).toBeNull();
+		expect(parseContactlessMessage("live")).toBeNull();
+		expect(parseContactlessMessage([live])).toBeNull();
+		expect(parseContactlessMessage(new ArrayBuffer(8))).toBeNull();
 	});
 
 	it("drops unknown extra fields", () => {
-		const out = parseCameraMessage({ ...live, newField: { nested: true } });
+		const out = parseContactlessMessage({ ...live, newField: { nested: true } });
 		expect(out).not.toHaveProperty("newField");
 	});
 
 	it("never throws on hostile input", () => {
 		for (const junk of [undefined, 0, Symbol.for("x"), () => 1, { proto: P }, { proto: P, type: {} }]) {
-			expect(() => parseCameraMessage(junk)).not.toThrow();
+			expect(() => parseContactlessMessage(junk)).not.toThrow();
+		}
+	});
+});
+
+describe("per-port message types", () => {
+	const guidance = {
+		proto: P,
+		type: "guidance",
+		seq: 1,
+		tMs: 5,
+		framingCode: "ok",
+		motionCode: "still",
+		faceBox: null,
+		light: { face: null, scene: null },
+		stall: false,
+	};
+	const beat = { proto: P, type: "beat", seq: 2, tMs: 6, ibiMs: 800, confidence: 1 };
+	const state = { proto: P, type: "state", seq: 3, tMs: 7, state: "acquiring" };
+	const metric = {
+		proto: P,
+		type: "metric",
+		seq: 4,
+		tMs: 8,
+		metricId: "a.b",
+		metricVersion: 1,
+		windowMs: 1000,
+		value: 1,
+		quality: 1,
+		coverage: 1,
+		evidence: { status: "experimental", claimLevel: "no-claim" },
+	};
+	const features = (kind: string) => ({
+		proto: P,
+		type: "features",
+		seq: 5,
+		tMs: 9,
+		kind,
+		kindVersion: 1,
+		shape: [2],
+		data: [0.1, 0.9],
+	});
+
+	it("lists the types each port carries", () => {
+		expect([...PORT_MESSAGE_TYPES.camera]).toEqual([
+			"state",
+			"guidance",
+			"live",
+			"beat",
+			"metric",
+			"features",
+			"reading",
+		]);
+		expect([...PORT_MESSAGE_TYPES.microphone]).toEqual([
+			"state",
+			"metric",
+			"features",
+			"reading",
+		]);
+	});
+
+	it("reads every camera type on the camera port", () => {
+		for (const msg of [state, guidance, live, beat, metric, features("k")]) {
+			expect(parseContactlessMessage(msg, "camera")).not.toBeNull();
+		}
+	});
+
+	it("ignores guidance, live and beat on the microphone port, without an error", () => {
+		for (const msg of [guidance, live, beat]) {
+			expect(parseContactlessMessage(msg, "microphone")).toBeNull();
+			expect(parseContactlessMessage(msg)).not.toBeNull();
+		}
+		expect(parseContactlessMessage(state, "microphone")).not.toBeNull();
+		expect(parseContactlessMessage(metric, "microphone")).not.toBeNull();
+	});
+
+	it("keeps only the event feature kind on the microphone port", () => {
+		expect([...MICROPHONE_FEATURE_KINDS]).toEqual(["audio.event_topk"]);
+		expect(
+			parseContactlessMessage(features("audio.event_topk"), "microphone"),
+		).not.toBeNull();
+		expect(
+			parseContactlessMessage(features("audio.spectrum"), "microphone"),
+		).toBeNull();
+		expect(parseContactlessMessage(features("audio.spectrum"), "camera")).not.toBeNull();
+	});
+
+	it("never reads binary or sample-like payloads on any port", () => {
+		for (const port of ["camera", "microphone"] as const) {
+			const bad = [
+				{ ...features("audio.event_topk"), data: new Float32Array(2) },
+				{ ...features("audio.event_topk"), data: new Uint8Array([1, 2]) },
+				{ ...features("audio.event_topk"), data: ["a", "b"] },
+				{ ...metric, value: new ArrayBuffer(8) },
+				{ ...metric, value: { samples: [1, 2, 3] } },
+			];
+			for (const msg of bad) {
+				expect(parseContactlessMessage(msg, port)).toBeNull();
+			}
 		}
 	});
 });
