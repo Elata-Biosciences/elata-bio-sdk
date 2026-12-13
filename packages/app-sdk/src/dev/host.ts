@@ -9,6 +9,8 @@
  */
 import {
 	PROTOCOL_LIMITS,
+	isSensorCapability,
+	sensorScope,
 	appReportedObservation,
 	jsonByteLength,
 	negotiateProtocolVersion,
@@ -20,6 +22,9 @@ import type {
 	ClientRequest,
 	ConformanceTarget,
 	ConformanceTransport,
+	DevicesOpenParams,
+	DevicesOpenedEventData,
+	HostEvent,
 	HostResponse,
 	MetricObservationV1,
 	ProtocolErrorCode,
@@ -51,7 +56,51 @@ export interface DevHostFaults {
 	forgeReportSource: boolean;
 }
 
+/**
+ * A device session the dev host opened for an app: the host's end of the port
+ * and what the app was granted. The host side drives it, for example with
+ * `createPortSender` from `@elata-biosciences/contactlesskit/host`, which
+ * posts the kit's messages on `port`.
+ */
+export interface DevDeviceSession {
+	readonly appId: string;
+	readonly capability: string;
+	/** Every metric id the app was granted: the ones it named, and every metric of the groups it named. */
+	readonly metrics: readonly string[];
+	readonly groups: readonly string[];
+	readonly features: readonly string[];
+	readonly intent: string | undefined;
+	readonly hints: Readonly<Record<string, string | number | boolean>>;
+	/** The host's end of the port; post kit messages here. */
+	readonly port: MessagePort;
+	/** Tell the app a state change (`devices.state`). */
+	setState(state: string, extra?: { code?: string; detail?: string }): void;
+	/** The person took the grant back: `devices.revoked`, then the port closes. */
+	revoke(): void;
+	/** Closes the port without an event, as when the app tab goes away. */
+	close(): void;
+}
+
+export interface DevDevicesOptions {
+	/**
+	 * The catalog the dev host serves with `catalog.list`. Entries are served as
+	 * given: the dev host reads only `id`, `group`, `capability` and `kind`, so
+	 * the same catalog the real host serves works here.
+	 */
+	catalog: { metrics: readonly unknown[]; features?: readonly unknown[] };
+	/** Groups the host keeps for itself: not listed, never granted. Default `["host-diagnostics"]`. */
+	hostOnlyGroups?: readonly string[];
+	/** Intent words the host knows. Default `["spot", "monitor"]`. */
+	intents?: readonly string[];
+	/** The kit protocol the port speaks. Default `elata.contactless` at 1. */
+	kitProtocol?: { name: string; version: number };
+	/** Called once the port is delivered; drive it from here. */
+	onOpen?(session: DevDeviceSession): void;
+}
+
 export interface DevTargetOptions {
+	/** Simulate the host's sensors. Without it the dev host answers `capability_unsupported`. */
+	devices?: DevDevicesOptions;
 	/** The sync state the host reports. Default `unavailable`: the dev host never syncs. */
 	sync?: SyncStatusV1;
 	/** Identity values the host pretends to hold, for the conformance identity check. */
@@ -65,6 +114,8 @@ export interface DevTarget extends ConformanceTarget {
 	/** Every record one app stored. */
 	records(appId: string): RecordV1[];
 	reportedObservations(appId: string): MetricObservationV1[];
+	/** The device sessions currently open for one app. */
+	deviceSessions(appId: string): DevDeviceSession[];
 }
 
 type Row = RecordV1 & { appId: string; seq: number };
@@ -75,8 +126,10 @@ export function createDevTarget(options: DevTargetOptions = {}): DevTarget {
 	const now = options.now ?? (() => Date.now());
 	const rows: Row[] = [];
 	const reports = new Map<string, MetricObservationV1>();
+	const sessions = new Map<string, Map<string, DevSession>>();
 	let seq = 0;
 	let lastMs = 0;
+	let portCount = 0;
 	/** Strictly increasing, so `since` and list order hold even within one millisecond. */
 	const tick = () => {
 		lastMs = Math.max(lastMs + 1, now());
@@ -86,6 +139,7 @@ export function createDevTarget(options: DevTargetOptions = {}): DevTarget {
 	return {
 		identityValues: options.identityValues ?? [],
 		records: (appId) => rows.filter((r) => r.appId === appId).map(strip),
+		deviceSessions: (id) => [...(sessions.get(id)?.values() ?? [])],
 		reportedObservations: (appId) =>
 			[...reports.values()]
 				.filter((o) => o.provenance.configId === appId)
@@ -93,7 +147,21 @@ export function createDevTarget(options: DevTargetOptions = {}): DevTarget {
 		connect({ manifest, appId }) {
 			let version: number | null = null;
 			let dead = false;
-			let listener: ((frame: unknown) => void) | null = null;
+			let listener:
+				| ((frame: unknown, ports?: readonly MessagePort[]) => void)
+				| null = null;
+			const mine = () => {
+				let m = sessions.get(appId);
+				if (!m) {
+					m = new Map();
+					sessions.set(appId, m);
+				}
+				return m;
+			};
+			const emit = (event: HostEvent, ports?: readonly MessagePort[]) =>
+				queueMicrotask(() =>
+					ports ? listener?.(event, ports) : listener?.(event),
+				);
 
 			const respond = (response: HostResponse) => {
 				const out = faults.wrongIds
@@ -106,6 +174,59 @@ export function createDevTarget(options: DevTargetOptions = {}): DevTarget {
 
 			const visible = (row: Row) =>
 				faults.shareAcrossApps || row.appId === appId;
+
+			const openDevice = (
+				id: string,
+				dev: DevDevicesOptions,
+				params: DevicesOpenParams,
+				capability: string,
+				granted: Granted,
+			) => {
+				// A second open of the same capability replaces the first port.
+				mine().get(capability)?.close();
+				const channel = new MessageChannel();
+				const hostPort = channel.port1;
+				const session: DevSession = {
+					appId,
+					capability,
+					metrics: granted.metrics,
+					groups: granted.groups,
+					features: granted.features,
+					intent: params.intent,
+					hints: { ...(params.hints ?? {}) },
+					port: hostPort,
+					setState: (state, extra) =>
+						emit({
+							event: "devices.state",
+							data: { capability, state, ...extra },
+						}),
+					revoke() {
+						if (mine().get(capability) !== session) return;
+						mine().delete(capability);
+						emit({ event: "devices.revoked", data: { capability } });
+						hostPort.close();
+					},
+					close() {
+						if (mine().get(capability) === session) mine().delete(capability);
+						hostPort.close();
+					},
+				};
+				mine().set(capability, session);
+				respond({ id, ok: true, result: { state: "acquiring" } });
+				const data: DevicesOpenedEventData = {
+					capability,
+					portId: `dev-port-${++portCount}`,
+					kitProtocol: dev.kitProtocol ?? {
+						name: "elata.contactless",
+						version: 1,
+					},
+					t0EpochMs: now(),
+					tzOffsetMinutes: -new Date().getTimezoneOffset(),
+				};
+				emit({ event: "devices.opened", data }, [channel.port2]);
+				session.setState("running");
+				queueMicrotask(() => dev.onOpen?.(session));
+			};
 
 			const serve = (request: ClientRequest, m: AppManifestV1) => {
 				const { id } = request;
@@ -132,6 +253,15 @@ export function createDevTarget(options: DevTargetOptions = {}): DevTarget {
 								scopes: [...m.scopes],
 								collections: m.collections.map((c) => ({ ...c })),
 								reports: (m.reports ?? []).map((d) => ({ ...d })),
+								...(m.sensors
+									? {
+											sensors: m.sensors.map((x) => ({
+												...x,
+												groups: [...x.groups],
+												...(x.features ? { features: [...x.features] } : {}),
+											})),
+										}
+									: {}),
 								sync,
 								...(faults.leakIdentity && options.identityValues?.[1]
 									? { account: options.identityValues[1] }
@@ -250,6 +380,62 @@ export function createDevTarget(options: DevTargetOptions = {}): DevTarget {
 					case "sync.request":
 						if (!scoped("sync.request")) return fail(id, "scope_denied");
 						return respond({ id, ok: true, result: sync });
+					case "catalog.list": {
+						const dev = options.devices;
+						if (!dev) return fail(id, "capability_unsupported");
+						const hostOnly = hostOnlyOf(dev);
+						const metrics = dev.catalog.metrics.filter(
+							(e) => !hostOnly.has(entryGroup(e)),
+						);
+						const features = (dev.catalog.features ?? []).filter(
+							(e) => !hostOnly.has(entryGroup(e)),
+						);
+						const total = metrics.length + features.length;
+						const start = request.params.cursor
+							? Number.parseInt(request.params.cursor, 10)
+							: 0;
+						if (!Number.isInteger(start) || start < 0 || start > total)
+							return fail(id, "invalid_message");
+						const end = Math.min(
+							total,
+							start + (request.params.limit ?? DEV_CATALOG_PAGE),
+						);
+						// One cursor runs over metrics, then features.
+						return respond({
+							id,
+							ok: true,
+							result: {
+								metrics: metrics.slice(start, end),
+								features: features.slice(
+									Math.max(0, start - metrics.length),
+									Math.max(0, end - metrics.length),
+								),
+								...(end < total ? { nextCursor: String(end) } : {}),
+							},
+						});
+					}
+					case "devices.open": {
+						const dev = options.devices;
+						const params = request.params;
+						if (!dev || !isSensorCapability(params.capability))
+							return fail(id, "capability_unsupported");
+						const capability = params.capability;
+						if (!scoped(sensorScope(capability)))
+							return fail(id, "scope_denied");
+						const decl = m.sensors?.find((x) => x.capability === capability);
+						if (!decl && !faults.skipScopeCheck)
+							return fail(id, "scope_denied");
+						const intents = dev.intents ?? DEV_INTENTS;
+						if (params.intent !== undefined && !intents.includes(params.intent))
+							return respond({
+								id,
+								ok: false,
+								error: { code: "capability_unsupported", detail: "intent" },
+							});
+						const granted = grantFor(dev, params, decl, capability);
+						if (typeof granted === "string") return fail(id, granted);
+						return openDevice(id, dev, params, capability, granted);
+					}
 					case "observations.report": {
 						if (!scoped("observations.report")) return fail(id, "scope_denied");
 						const { observations } = request.params;
@@ -306,6 +492,67 @@ export function createDevTarget(options: DevTargetOptions = {}): DevTarget {
 			return transport;
 		},
 	};
+}
+
+type DevSession = {
+	-readonly [K in keyof DevDeviceSession]: DevDeviceSession[K];
+};
+
+const DEV_CATALOG_PAGE = 100;
+const DEV_INTENTS: readonly string[] = ["spot", "monitor"];
+
+const hostOnlyOf = (dev: DevDevicesOptions): ReadonlySet<string> =>
+	new Set(dev.hostOnlyGroups ?? ["host-diagnostics"]);
+
+function field(entry: unknown, key: string): string {
+	const v = (entry as Record<string, unknown> | null)?.[key];
+	return typeof v === "string" ? v : "";
+}
+const entryGroup = (e: unknown) => field(e, "group");
+
+interface Granted {
+	metrics: string[];
+	groups: string[];
+	features: string[];
+}
+
+/**
+ * What a `devices.open` is granted: the groups and metrics it named, kept
+ * inside the manifest's `sensors` entry and the sensor's own catalog entries,
+ * or the error code that refuses it. The dev host grants everything inside
+ * that fence at once; the real host asks the person first.
+ */
+function grantFor(
+	dev: DevDevicesOptions,
+	params: DevicesOpenParams,
+	decl: AppManifestV1["sensors"] extends (infer T)[] | undefined
+		? T | undefined
+		: never,
+	capability: string,
+): Granted | ProtocolErrorCode {
+	const hostOnly = hostOnlyOf(dev);
+	const allowedGroups = new Set(decl?.groups ?? []);
+	const allowedFeatures = new Set(decl?.features ?? []);
+	const mine = dev.catalog.metrics.filter(
+		(e) =>
+			field(e, "capability") === capability && !hostOnly.has(entryGroup(e)),
+	);
+	const byId = new Map(mine.map((e) => [field(e, "id"), e]));
+	const groups = params.groups ?? [];
+	if (groups.some((g) => !allowedGroups.has(g) || hostOnly.has(g)))
+		return "scope_denied";
+	const features = params.features ?? [];
+	if (features.some((k) => !allowedFeatures.has(k))) return "scope_denied";
+	const ids = new Set<string>();
+	for (const id of params.metrics ?? []) {
+		const entry = byId.get(id);
+		if (!entry) return "not_found";
+		if (!allowedGroups.has(entryGroup(entry))) return "scope_denied";
+		ids.add(id);
+	}
+	for (const g of groups)
+		for (const e of mine) if (entryGroup(e) === g) ids.add(field(e, "id"));
+	return { metrics: [...ids], groups: [...groups], features: [...features] };
 }
 
 function strip(row: Row): RecordV1 {

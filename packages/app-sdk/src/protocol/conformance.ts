@@ -27,7 +27,10 @@ import { PROTOCOL_VERSIONS, negotiateProtocolVersion } from "./version";
 /** One app's connection to the host under test, like the app end of the port. */
 export interface ConformanceTransport {
 	send(frame: unknown): void;
-	receive(listener: (frame: unknown) => void): void;
+	/** The listener gets the ports that came with a frame (`devices.opened`) as a second argument. */
+	receive(
+		listener: (frame: unknown, ports?: readonly MessagePort[]) => void,
+	): void;
 	close(): void;
 }
 

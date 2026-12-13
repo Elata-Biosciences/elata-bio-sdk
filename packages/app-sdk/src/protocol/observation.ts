@@ -81,6 +81,7 @@ export const SOURCE_KINDS = Object.freeze([
 	"eeg",
 	"ppg",
 	"microphone",
+	"interaction",
 	"wearable",
 	"self-report",
 	"app-reported",

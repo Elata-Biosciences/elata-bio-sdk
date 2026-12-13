@@ -25,10 +25,16 @@ import type {
 	SyncStatusV1,
 } from "../protocol/index";
 import { createDevTarget } from "./host";
-import type { DevTarget } from "./host";
+import type { DevDevicesOptions, DevTarget } from "./host";
 
 export { createDevTarget } from "./host";
-export type { DevHostFaults, DevTarget, DevTargetOptions } from "./host";
+export type {
+	DevDeviceSession,
+	DevDevicesOptions,
+	DevHostFaults,
+	DevTarget,
+	DevTargetOptions,
+} from "./host";
 
 /** Anything the init can be posted to: an iframe's window, or this window. */
 export interface InitReceiver {
@@ -50,6 +56,8 @@ export interface DevHostOptions {
 	target?: DevTarget;
 	/** The sync state to report. Default `unavailable`. */
 	sync?: SyncStatusV1;
+	/** Simulate the host's sensors (`devices.open`, `catalog.list`). Default: none offered. */
+	devices?: DevDevicesOptions;
 }
 
 export interface DevHost {
@@ -74,14 +82,18 @@ async function open(
 	const transport = await target.connect({ manifest, appId });
 	const channel = new MessageChannel();
 	channel.port1.onmessage = (event: MessageEvent) => transport.send(event.data);
-	transport.receive((frame) => channel.port1.postMessage(frame));
+	transport.receive((frame, ports) =>
+		channel.port1.postMessage(frame, ports ? [...ports] : []),
+	);
 	return { channel, transport };
 }
 
 /** Serves an app frame (or this page) from an in-memory host. */
 export async function startDevHost(options: DevHostOptions): Promise<DevHost> {
 	const manifest = checkedManifest(options.manifest);
-	const target = options.target ?? createDevTarget({ sync: options.sync });
+	const target =
+		options.target ??
+		createDevTarget({ sync: options.sync, devices: options.devices });
 	const { channel, transport } = await open(
 		target,
 		manifest,
@@ -117,7 +129,9 @@ export async function connectDev(
 	options: Omit<DevHostOptions, "frame">,
 ): Promise<ElataApp & { readonly target: DevTarget }> {
 	const manifest = checkedManifest(options.manifest);
-	const target = options.target ?? createDevTarget({ sync: options.sync });
+	const target =
+		options.target ??
+		createDevTarget({ sync: options.sync, devices: options.devices });
 	const { channel } = await open(target, manifest, options.appId ?? "dev-app");
 	const app = await platformApp(
 		createProtocolClient(portTransport(channel.port2)),

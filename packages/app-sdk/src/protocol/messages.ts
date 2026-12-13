@@ -22,8 +22,17 @@ import { MAX_ERROR_DETAIL_LENGTH, isProtocolErrorCode } from "./errors";
 import type { ProtocolErrorBody, ProtocolErrorCode } from "./errors";
 import { isPlainObject, unknownKeys } from "./json";
 import type { Validation } from "./json";
-import { isManifestScope } from "./manifest";
-import type { CollectionDeclarationV1, ManifestScope } from "./manifest";
+import {
+	isCatalogName,
+	isManifestScope,
+	isSensorCapability,
+	sensorDeclarationIssues,
+} from "./manifest";
+import type {
+	CollectionDeclarationV1,
+	ManifestScope,
+	SensorDeclarationV1,
+} from "./manifest";
 import {
 	PROTOCOL_LIMITS,
 	isCollectionName,
@@ -62,6 +71,11 @@ export interface HelloResultV1 {
 	collections: CollectionDeclarationV1[];
 	/** The metrics the app may report; empty without the `observations.report` scope. */
 	reports?: ReportDeclarationV1[];
+	/**
+	 * The sensors the app was granted to open: the manifest's `sensors`, as the
+	 * host holds them. Absent when the app has none.
+	 */
+	sensors?: SensorDeclarationV1[];
 	sync: SyncStatusV1;
 }
 
@@ -95,6 +109,8 @@ export type DeviceCapability = string;
 export const DEVICE_LIMITS = Object.freeze({
 	/** Metric ids one `devices.open` may name. The catalog holds a few hundred. */
 	maxMetrics: 1024,
+	/** Group names or feature kinds one `devices.open` may name. */
+	maxNames: 64,
 	maxCapabilityLength: 32,
 	maxPortIdLength: 128,
 });
@@ -105,10 +121,43 @@ export function isDeviceCapability(value: unknown): value is DeviceCapability {
 	return typeof value === "string" && DEVICE_CAPABILITY.test(value);
 }
 
+/**
+ * What the app is doing with the sensor, for the host's capture indicator.
+ * Open vocabulary (`spot`, `monitor` today): the host answers
+ * `capability_unsupported` with detail `intent` for one it does not know.
+ */
+export type DeviceIntent = string;
+
+export const DEVICE_HINT_LIMITS = Object.freeze({
+	maxHints: 8,
+	maxKeyLength: 32,
+	maxStringLength: 64,
+	/** The longest run an app may ask for: one day. */
+	maxDurationS: 86_400,
+});
+
+export type DeviceHintValue = string | number | boolean;
+
 export interface DevicesOpenParams {
 	capability: DeviceCapability;
-	/** Catalog metric ids the app wants; the person grants them one by one. */
-	metrics: string[];
+	/**
+	 * Catalog metric ids the app wants; the person grants them one by one.
+	 * Give this, `groups`, or both.
+	 */
+	metrics?: string[];
+	/**
+	 * Catalog grant groups the app wants whole (`camera.heart` and so on), so
+	 * an app that wants every metric of a group needs no metric list. They are
+	 * the groups its manifest `sensors` entry declares.
+	 */
+	groups?: string[];
+	/** Catalog feature kinds the app wants as a live stream; asked separately from readings. */
+	features?: string[];
+	intent?: DeviceIntent;
+	/** How long the app expects to run, in seconds; the host may cap it. */
+	durationS?: number;
+	/** Small and plain; the host ignores a hint it does not know. */
+	hints?: Record<string, DeviceHintValue>;
 }
 
 /**
@@ -311,21 +360,96 @@ function pageIssues(p: Record<string, unknown>): string[] {
 	return issues;
 }
 
+const HINT_KEY = /^[a-z][A-Za-z0-9_]*$/;
+
+function hintIssues(hints: unknown): string[] {
+	if (!isPlainObject(hints)) return ["hints must be an object"];
+	const entries = Object.entries(hints);
+	const issues: string[] = [];
+	if (entries.length > DEVICE_HINT_LIMITS.maxHints)
+		issues.push(`hints hold at most ${DEVICE_HINT_LIMITS.maxHints} entries`);
+	for (const [key, value] of entries) {
+		if (key.length > DEVICE_HINT_LIMITS.maxKeyLength || !HINT_KEY.test(key))
+			issues.push("bad hint name");
+		const plain =
+			typeof value === "boolean" ||
+			(typeof value === "number" && Number.isFinite(value)) ||
+			(typeof value === "string" &&
+				value.length <= DEVICE_HINT_LIMITS.maxStringLength);
+		if (!plain) issues.push(`bad hint value: ${key}`);
+	}
+	return issues;
+}
+
+/** The fields of a sensor declaration this client knows; a newer host's extras are dropped. */
+function readSensor(s: Record<string, unknown>): Record<string, unknown> {
+	const out: Record<string, unknown> = {
+		capability: s.capability,
+		groups: s.groups,
+		purpose: s.purpose,
+	};
+	if (s.features !== undefined) out.features = s.features;
+	return out;
+}
+
 const OPS: Readonly<Record<Exclude<ClientOp, "hello">, ParamCheck>> = {
-	"devices.open": keyed(["capability", "metrics"], (p) => {
-		const issues: string[] = [];
-		if (!isDeviceCapability(p.capability)) issues.push("bad capability");
-		const list = p.metrics;
-		if (!Array.isArray(list) || list.length > DEVICE_LIMITS.maxMetrics)
-			issues.push(
-				`metrics must list at most ${DEVICE_LIMITS.maxMetrics} metric ids`,
-			);
-		else {
-			if (!list.every(isReportableMetricId)) issues.push("bad metric id");
-			if (new Set(list).size !== list.length) issues.push("metric ids repeat");
-		}
-		return issues;
-	}),
+	"devices.open": keyed(
+		[
+			"capability",
+			"metrics",
+			"groups",
+			"features",
+			"intent",
+			"durationS",
+			"hints",
+		],
+		(p) => {
+			const issues: string[] = [];
+			if (!isDeviceCapability(p.capability)) issues.push("bad capability");
+			if (p.metrics === undefined && p.groups === undefined)
+				issues.push("name metrics, groups, or both");
+			if (p.metrics !== undefined) {
+				const list = p.metrics;
+				if (!Array.isArray(list) || list.length > DEVICE_LIMITS.maxMetrics)
+					issues.push(
+						`metrics must list at most ${DEVICE_LIMITS.maxMetrics} metric ids`,
+					);
+				else {
+					if (!list.every(isReportableMetricId)) issues.push("bad metric id");
+					if (new Set(list).size !== list.length)
+						issues.push("metric ids repeat");
+				}
+			}
+			for (const key of ["groups", "features"] as const) {
+				const list = p[key];
+				if (list === undefined) continue;
+				if (!Array.isArray(list) || list.length > DEVICE_LIMITS.maxNames)
+					issues.push(
+						`${key} must list at most ${DEVICE_LIMITS.maxNames} names`,
+					);
+				else {
+					if (!list.every(isCatalogName)) issues.push(`bad ${key} name`);
+					if (new Set(list).size !== list.length) issues.push(`${key} repeat`);
+				}
+			}
+			if (p.intent !== undefined && !isDeviceCapability(p.intent))
+				issues.push("bad intent");
+			if (
+				p.durationS !== undefined &&
+				!(
+					typeof p.durationS === "number" &&
+					Number.isInteger(p.durationS) &&
+					p.durationS >= 1 &&
+					p.durationS <= DEVICE_HINT_LIMITS.maxDurationS
+				)
+			)
+				issues.push(
+					`durationS must be an integer from 1 to ${DEVICE_HINT_LIMITS.maxDurationS}`,
+				);
+			if (p.hints !== undefined) issues.push(...hintIssues(p.hints));
+			return issues;
+		},
+	),
 	"catalog.list": keyed(["limit", "cursor"], pageIssues),
 	"records.put": keyed(["record"], (p) => {
 		const r = validateRecordPut(p.record);
@@ -573,8 +697,7 @@ export function validateOpResult<Op extends ClientOp>(
 			const r = result;
 			if (typeof r.v !== "number" || !Number.isInteger(r.v) || r.v < 1)
 				return bad("bad v");
-			if (!Array.isArray(r.scopes) || !r.scopes.every(isManifestScope))
-				return bad("bad scopes");
+			if (!Array.isArray(r.scopes)) return bad("bad scopes");
 			if (
 				!Array.isArray(r.collections) ||
 				!r.collections.every(
@@ -599,7 +722,26 @@ export function validateOpResult<Op extends ClientOp>(
 				)
 			)
 				return bad("bad reports");
-			return isSyncStatus(r.sync) ? ok() : bad("bad sync");
+			if (!isSyncStatus(r.sync)) return bad("bad sync");
+			if (r.sensors !== undefined && !Array.isArray(r.sensors))
+				return bad("bad sensors");
+			// A host newer than this client may grant a scope or a sensor it has
+			// never heard of. Drop what it cannot read and never fail the hello, or
+			// every installed app would break the day the host adds one.
+			const out: Record<string, unknown> = {
+				...r,
+				scopes: r.scopes.filter(isManifestScope),
+			};
+			if (Array.isArray(r.sensors))
+				out.sensors = r.sensors
+					.filter(isPlainObject)
+					.filter(
+						(s) =>
+							isSensorCapability(s.capability) &&
+							sensorDeclarationIssues([readSensor(s)]).length === 0,
+					)
+					.map(readSensor);
+			return { ok: true, value: out as unknown as OpResults[Op] };
 		}
 		case "records.put":
 			return validateRecord(result).ok ? ok() : bad("not a record");

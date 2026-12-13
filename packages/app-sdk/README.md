@@ -89,7 +89,7 @@ event     { event: "sync.status" | "devices.state" | "devices.opened" | "devices
 
 | Op | Result |
 | --- | --- |
-| `hello` | `{ v, scopes, collections, sync }` |
+| `hello` | `{ v, scopes, collections, reports?, sensors?, sync }`; a scope or sensor this client does not know is dropped, never an error |
 | `records.put` | the stored `RecordV1` (an upsert on collection and id) |
 | `records.get` | `{ record }`, null when missing |
 | `records.list` | `{ records, cursor }`, oldest first, `since` and `limit` (max 500) |
@@ -97,7 +97,7 @@ event     { event: "sync.status" | "devices.state" | "devices.opened" | "devices
 | `records.clear` | `{}`; one collection only |
 | `sync.status`, `sync.request` | `{ state: "unavailable" \| "off" \| "on" \| "locked" }` |
 | `observations.report` | `{ accepted }`; 1 to 100 values for declared metrics |
-| `devices.open` | `{ state: "prompt" \| "acquiring" }`; params `{ capability, metrics }`; never waits for the person |
+| `devices.open` | `{ state: "prompt" \| "acquiring" }`; params `{ capability, metrics?, groups?, features?, intent?, durationS?, hints? }` (name `metrics`, `groups`, or both); never waits for the person |
 | `catalog.list` | `{ metrics, features, nextCursor? }`; params `limit` (max 500) and `cursor` |
 
 **Devices.** `app.devices` asks the host for a sensor and reads the catalog
@@ -111,9 +111,23 @@ the port is missing, and closes a port that arrives on any other frame. Events
 that arrive before the app registers a listener (up to 32) are held and handed
 to its first listener. An older host answers `unknown_op` to `devices.*`; the
 client reports that as `capability_unsupported`. Outside the platform,
-`app.devices` rejects with `capability_unsupported`. The host decides grants
-and the scope check (`scope_denied`); the sensor scopes and the manifest's
-`sensors` entry are not part of this package yet.
+`app.devices` rejects with `capability_unsupported`. The host decides grants.
+It refuses with `scope_denied` a sensor whose `<capability>.read` scope the
+manifest lacks, and a group, feature or metric the manifest's `sensors` entry
+does not declare.
+
+**Sensors.** An app asks for a sensor with a scope (`camera.read`,
+`microphone.read`, `interaction.read`, `headband.read`, `body-sensor.read`)
+and a manifest `sensors` entry: `{ capability, groups, features?, purpose }`.
+`groups` are the catalog's grant groups, so an app that wants a whole group
+names it and never lists its metrics; `features` are catalog feature kinds the
+app wants as a live stream, asked apart from readings; `purpose` is the
+sentence the person reads in the permission prompt. This package holds no
+group or metric list: the host's catalog (`catalog.list`) is the only source,
+and a metric the host adds to a group needs no change here or in an app. Each
+sensor scope needs its entry and each entry its scope. The host may keep
+groups to itself (diagnostics, for example): they are not in the catalog an app
+sees and are never granted.
 
 **App reports.** With the `observations.report` scope, an app reports values
 for the metrics its manifest declares under `reports` (`metricId`, `unit`).
@@ -131,8 +145,8 @@ from the score API, never through records. No record carries a
 wallet, user id or pseudonym.
 
 **Manifest** (`elata.app-manifest/v1`): protocol versions, scopes (`records`,
-`sync.request`, `observations.report`), collections (`name`, `dataClass`,
-merge rule `append` or `lww`) and, with the report scope, `reports`. The host loads it from the app's registration; the app never sends it.
+`sync.request`, `observations.report`, and one `<capability>.read` per sensor), collections (`name`, `dataClass`,
+merge rule `append` or `lww`) and, with the report scope, `reports`; with a sensor scope, `sensors`. The host loads it from the app's registration; the app never sends it.
 
 **Errors.** `invalid_message`, `protocol_mismatch`, `not_ready`, `unknown_op`,
 `scope_denied`, `class_not_allowed`, `consent_required`, `sync_not_enabled`,

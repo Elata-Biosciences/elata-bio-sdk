@@ -38,9 +38,56 @@ describe("devices.open request", () => {
 		["metrics that are not a list", { capability: "camera", metrics: "x" }],
 		["a bad metric id", { capability: "camera", metrics: ["Not An Id"] }],
 		["a repeated metric id", { capability: "camera", metrics: ["a.b", "a.b"] }],
-		["an unknown param", { capability: "camera", metrics: [], intent: "x" }],
+		["an unknown param", { capability: "camera", metrics: [], mode: "x" }],
+		["neither metrics nor groups", { capability: "camera", features: ["a.b"] }],
+		["a bad group name", { capability: "camera", groups: ["Camera Heart"] }],
+		["a repeated group", { capability: "camera", groups: ["a.b", "a.b"] }],
+		["a bad intent", { capability: "camera", groups: ["a.b"], intent: "Spot" }],
+		["a zero duration", { capability: "camera", groups: ["a.b"], durationS: 0 }],
+		[
+			"a fractional duration",
+			{ capability: "camera", groups: ["a.b"], durationS: 1.5 },
+		],
+		[
+			"a nested hint",
+			{ capability: "camera", groups: ["a.b"], hints: { a: { b: 1 } } },
+		],
+		[
+			"too many hints",
+			{
+				capability: "camera",
+				groups: ["a.b"],
+				hints: Object.fromEntries(
+					Array.from({ length: 9 }, (_, i) => [`h${i}`, i]),
+				),
+			},
+		],
 	])("rejects %s", (_label, params) => {
 		expect(open(params)).toMatchObject({ ok: false, code: "invalid_message" });
+	});
+
+	it("accepts whole groups with no metric list, features, intent, duration and hints", () => {
+		const parsed = open({
+			capability: "camera",
+			groups: ["camera.heart", "camera.face_behaviour"],
+			features: ["face.blendshapes"],
+			intent: "monitor",
+			durationS: 600,
+			hints: { lowLight: true, targetFps: 15, note: "desk" },
+		});
+		expect(parsed.ok).toBe(true);
+	});
+
+	it("takes any capability word, so a sensor added later needs no change here", () => {
+		expect(open({ capability: "body-sensor", groups: ["body-sensor.reference"] }).ok).toBe(true);
+	});
+
+	it("rejects more group names than the limit", () => {
+		const groups = Array.from(
+			{ length: DEVICE_LIMITS.maxNames + 1 },
+			(_, i) => `g.n${i}`,
+		);
+		expect(open({ capability: "camera", groups }).ok).toBe(false);
 	});
 
 	it("rejects more metric ids than the limit", () => {
