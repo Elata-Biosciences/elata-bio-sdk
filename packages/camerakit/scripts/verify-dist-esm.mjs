@@ -24,9 +24,7 @@ for (const name of EXPECTED_MODULES) {
 }
 
 // No relative specifier may be left without a file extension.
-const bare = [
-	...indexSource.matchAll(/from\s*["'](\.{1,2}\/[^"']+)["']/g),
-]
+const bare = [...indexSource.matchAll(/from\s*["'](\.{1,2}\/[^"']+)["']/g)]
 	.map((m) => m[1])
 	.filter((specifier) => path.extname(specifier) === "");
 assert.deepEqual(
