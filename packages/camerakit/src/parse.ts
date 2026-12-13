@@ -7,6 +7,7 @@ import {
 	type FeaturesMessage,
 	type MetricMessage,
 	type MetricValue,
+	type ReadingMessage,
 } from "./protocol";
 
 type Obj = Record<string, unknown>;
@@ -55,9 +56,7 @@ function readFaceBox(v: unknown): FaceBox | null | undefined {
 }
 
 function optionalVersion(v: unknown): number | undefined {
-	return typeof v === "number" && Number.isInteger(v) && v >= 1
-		? v
-		: undefined;
+	return typeof v === "number" && Number.isInteger(v) && v >= 1 ? v : undefined;
 }
 
 function withEvidence<T extends object>(
@@ -217,16 +216,14 @@ export function parseCameraMessage(data: unknown): CameraMessage | null {
 			if (!isSeq(data.seq) || !isTime(data.tMs) || !("observation" in data)) {
 				return null;
 			}
-			return withEvidence(
-				{
-					proto,
-					type: "reading",
-					seq: data.seq,
-					tMs: data.tMs,
-					observation: data.observation,
-				},
-				data,
-			);
+			const msg: ReadingMessage = {
+				proto,
+				type: "reading",
+				seq: data.seq,
+				tMs: data.tMs,
+				observation: data.observation,
+			};
+			return withEvidence(msg, data);
 		}
 		default:
 			return null;
