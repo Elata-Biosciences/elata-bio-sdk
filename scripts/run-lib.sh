@@ -2448,6 +2448,13 @@ case "$cmd" in
             test_summaries+=("$(summarize_jest_log "eeg-web-ble Jest suite" "$eeg_ble_log")")
         fi
 
+        if [[ -d "packages/contactlesskit" ]]; then
+            print_test_section "RUNS  contactlesskit Jest"
+            contactlesskit_log="$(create_test_log)"
+            run_test_command "$contactlesskit_log" run_pkg_script "packages/contactlesskit" "test" "--runInBand"
+            test_summaries+=("$(summarize_jest_log "contactlesskit Jest suite" "$contactlesskit_log")")
+        fi
+
         if [[ "${RUN_E2E:-0}" == "1" ]]; then
             print_test_section "RUNS  rppg-web Playwright e2e"
             run_pkg_script "packages/rppg-web" "ci:e2e"
