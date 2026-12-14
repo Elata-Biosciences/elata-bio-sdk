@@ -1,4 +1,5 @@
 import { connectDev } from "../index";
+import { SENSOR_SCOPES } from "../../protocol/index";
 import type { AppManifestV1 } from "../../protocol/index";
 
 const manifest = (over: Partial<AppManifestV1> = {}): AppManifestV1 => ({
@@ -42,7 +43,7 @@ afterEach(() => {
 
 describe("dev host sensors", () => {
 	it("answers capability_unsupported when it simulates none", async () => {
-		const app = await connectDev({ manifest: manifest() });
+		const app = await connectDev({ manifest: manifest(), enableReserved: SENSOR_SCOPES });
 		open.push(app);
 		await expect(
 			app.devices.open({ capability: "camera", groups: ["camera.heart"] }),
@@ -55,6 +56,7 @@ describe("dev host sensors", () => {
 	it("pages one cursor over metrics, then features, and hides host-only groups", async () => {
 		const app = await connectDev({
 			manifest: manifest(),
+			enableReserved: SENSOR_SCOPES,
 			devices: { catalog },
 		});
 		open.push(app);
@@ -77,6 +79,7 @@ describe("dev host sensors", () => {
 	it("rejects a cursor it did not issue", async () => {
 		const app = await connectDev({
 			manifest: manifest(),
+			enableReserved: SENSOR_SCOPES,
 			devices: { catalog },
 		});
 		open.push(app);
@@ -89,6 +92,7 @@ describe("dev host sensors", () => {
 		const sessions: { metrics: readonly string[] }[] = [];
 		const app = await connectDev({
 			manifest: manifest(),
+			enableReserved: SENSOR_SCOPES,
 			devices: { catalog, onOpen: (s) => sessions.push(s) },
 		});
 		open.push(app);

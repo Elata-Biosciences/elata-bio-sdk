@@ -30,6 +30,7 @@ import type {
 	CollectionDeclarationV1,
 	DevicesOpenParams,
 	DevicesOpenResultV1,
+	EventClaim,
 	HandshakeMessageTarget,
 	ManifestScope,
 	ProtocolClient,
@@ -57,6 +58,7 @@ export type {
 	ClientEvent,
 	DevicesOpenParams,
 	DevicesOpenResultV1,
+	EventClaim,
 	DevicesOpenedClientEvent,
 } from "./protocol/index";
 export { ProtocolError } from "./protocol/index";
@@ -85,13 +87,14 @@ export interface DeviceChannel {
 	/**
 	 * Device events. Events that arrived before the first listener registered
 	 * are delivered to it when it registers. A `devices.opened` event carries
-	 * its `port`. Every listener receives the same event and the same port: the
-	 * listener for the port's capability owns it and reads it; a listener for
-	 * another capability must leave it alone unless it knows no listener for
-	 * that capability is live, in which case it closes it. When no listener is
-	 * registered at all, the fan-out closes the port itself.
+	 * its `port`. Every listener receives the same event and the same port. A
+	 * listener that is not the port's owner (another capability, or a session
+	 * that is over) returns `false`; any other return value, including nothing,
+	 * means it took the port and reads it. The fan-out closes the port itself
+	 * when no listener is registered or every listener returned `false`, so a
+	 * listener never closes a port some other listener may be reading.
 	 */
-	onEvent(listener: (event: DeviceEvent) => void): () => void;
+	onEvent(listener: (event: DeviceEvent) => EventClaim): () => void;
 }
 
 export const SDK_VERSION = "0.0.0";

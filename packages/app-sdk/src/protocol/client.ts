@@ -55,6 +55,14 @@ export type ClientEvent =
 	| Exclude<HostEvent, { event: "devices.opened" }>
 	| DevicesOpenedClientEvent;
 
+/**
+ * What an event listener returns: `false` declines the event, anything else
+ * (including nothing) takes it. `void` stays in the union so a listener written
+ * as a plain callback needs no `return`.
+ */
+// biome-ignore lint/suspicious/noConfusingVoidType: plain callbacks return nothing
+export type EventClaim = boolean | void;
+
 /** Events held for a listener that has not registered yet. */
 export const MAX_BUFFERED_EVENTS = 32;
 
@@ -62,29 +70,39 @@ export const MAX_BUFFERED_EVENTS = 32;
  * Delivers events to listeners. Until the first listener registers, events
  * are held (at most {@link MAX_BUFFERED_EVENTS}, the oldest dropped first) and
  * handed to that listener when it registers. Once a listener has registered,
- * an event with no listener left is dropped. `release` runs on every event
- * that is dropped or left over at `close`, so a port is never leaked.
+ * an event with no listener left is dropped.
+ *
+ * A listener that returns `false` declines the event: it is not the owner of
+ * what the event carries (a port). Any other return value, including nothing,
+ * means the listener took it, so an app's own listener that attaches to a port
+ * keeps working without knowing about this rule. `release` runs on every event
+ * that is dropped, that every listener declined, or that is left over at
+ * `close`, so a port is never leaked.
  */
 export function createEventFanout<E>(release: (event: E) => void): {
 	push(event: E): void;
-	subscribe(listener: (event: E) => void): () => void;
+	subscribe(listener: (event: E) => EventClaim): () => void;
 	close(): void;
 } {
-	const listeners = new Set<(event: E) => void>();
+	const listeners = new Set<(event: E) => EventClaim>();
 	let held: E[] = [];
 	let everListened = false;
 	let closed = false;
-	const call = (fn: (event: E) => void, event: E) => {
+	/** True when the listener took the event; a listener that throws took it. */
+	const call = (fn: (event: E) => EventClaim, event: E): boolean => {
 		try {
-			fn(event);
+			return fn(event) !== false;
 		} catch {
 			// One listener's error must not stop the others or lose later events.
+			return true;
 		}
 	};
 	return {
 		push(event) {
 			if (listeners.size > 0) {
-				for (const fn of [...listeners]) call(fn, event);
+				let taken = false;
+				for (const fn of [...listeners]) if (call(fn, event)) taken = true;
+				if (!taken) release(event);
 				return;
 			}
 			if (everListened || closed) {
@@ -102,7 +120,7 @@ export function createEventFanout<E>(release: (event: E) => void): {
 			everListened = true;
 			const backlog = held;
 			held = [];
-			for (const event of backlog) call(listener, event);
+			for (const event of backlog) if (!call(listener, event)) release(event);
 			return () => {
 				listeners.delete(listener);
 			};
@@ -154,7 +172,7 @@ export interface ProtocolClient {
 	 * {@link MAX_BUFFERED_EVENTS}, the oldest dropped first) are delivered to
 	 * it when it registers.
 	 */
-	onEvent(listener: (event: ClientEvent) => void): () => void;
+	onEvent(listener: (event: ClientEvent) => EventClaim): () => void;
 	/** Fails every pending request with `disposed` and closes the transport. */
 	close(): void;
 }

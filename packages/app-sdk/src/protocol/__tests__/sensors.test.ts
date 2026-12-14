@@ -1,12 +1,18 @@
 import {
+	RESERVED_SCOPES,
 	SENSOR_CAPABILITIES,
+	SENSOR_SCOPES,
 	SENSOR_LIMITS,
 	SOURCE_KINDS,
 	sensorScope,
-	validateManifest,
+	validateManifest as validateManifestWith,
 	validateMetricObservation,
 	validateOpResult,
 } from "../index";
+
+/** The platform host serves no sensor yet, so a test that uses one enables them. */
+const validateManifest = (value: unknown) =>
+	validateManifestWith(value, { enableReserved: SENSOR_SCOPES });
 
 const camera = {
 	capability: "camera",
@@ -33,6 +39,29 @@ describe("sensor scopes", () => {
 			"headband.read",
 			"body-sensor.read",
 		]);
+	});
+
+	it("reserves the five sensor scopes until a host serves them", () => {
+		for (const scope of SENSOR_SCOPES) expect(RESERVED_SCOPES).toContain(scope);
+		const result = validateManifestWith(manifest());
+		expect(result.ok).toBe(false);
+		expect(!result.ok && result.issues.join()).toMatch(
+			/camera\.read is reserved/,
+		);
+		expect(
+			validateManifestWith(manifest(), { enableReserved: ["camera.read"] }).ok,
+		).toBe(true);
+	});
+
+	it("enabling one reserved scope does not enable the others", () => {
+		const result = validateManifestWith(
+			manifest({ scopes: ["camera.read", "microphone.read"] }),
+			{ enableReserved: ["camera.read"] },
+		);
+		expect(result.ok).toBe(false);
+		expect(!result.ok && result.issues.join()).toMatch(
+			/microphone\.read is reserved/,
+		);
 	});
 
 	it("accepts a manifest that declares a sensor with its scope", () => {

@@ -19,6 +19,7 @@ import {
 	validateManifest,
 } from "../protocol/index";
 import type {
+	ReservedScope,
 	AppInitMessage,
 	AppManifestV1,
 	ConformanceTransport,
@@ -58,6 +59,12 @@ export interface DevHostOptions {
 	sync?: SyncStatusV1;
 	/** Simulate the host's sensors (`devices.open`, `catalog.list`). Default: none offered. */
 	devices?: DevDevicesOptions;
+	/**
+	 * Reserved scopes (the sensor scopes, `wearables.read`) this dev host serves,
+	 * so an app can be built against a sensor before the platform host ships it.
+	 * Default: none, so the manifest check matches the platform's.
+	 */
+	enableReserved?: readonly ReservedScope[];
 }
 
 export interface DevHost {
@@ -66,8 +73,11 @@ export interface DevHost {
 	stop(): void;
 }
 
-function checkedManifest(manifest: AppManifestV1): AppManifestV1 {
-	const checked = validateManifest(manifest);
+function checkedManifest(
+	manifest: AppManifestV1,
+	enableReserved?: readonly ReservedScope[],
+): AppManifestV1 {
+	const checked = validateManifest(manifest, { enableReserved });
 	if (!checked.ok)
 		throw new Error(`app manifest is not valid: ${checked.issues.join("; ")}`);
 	return checked.value;
@@ -90,7 +100,7 @@ async function open(
 
 /** Serves an app frame (or this page) from an in-memory host. */
 export async function startDevHost(options: DevHostOptions): Promise<DevHost> {
-	const manifest = checkedManifest(options.manifest);
+	const manifest = checkedManifest(options.manifest, options.enableReserved);
 	const target =
 		options.target ??
 		createDevTarget({ sync: options.sync, devices: options.devices });
@@ -128,7 +138,7 @@ export async function startDevHost(options: DevHostOptions): Promise<DevHost> {
 export async function connectDev(
 	options: Omit<DevHostOptions, "frame">,
 ): Promise<ElataApp & { readonly target: DevTarget }> {
-	const manifest = checkedManifest(options.manifest);
+	const manifest = checkedManifest(options.manifest, options.enableReserved);
 	const target =
 		options.target ??
 		createDevTarget({ sync: options.sync, devices: options.devices });

@@ -129,6 +129,18 @@ sensor scope needs its entry and each entry its scope. The host may keep
 groups to itself (diagnostics, for example): they are not in the catalog an app
 sees and are never granted.
 
+The five sensor scopes are reserved until the platform host serves each one,
+so `validateManifest` rejects them by default. Pass `enableReserved` (a list of
+scopes) to `validateManifest`, `startDevHost` or `connectDev` to build an app
+against a sensor before then. The `hello` reply keeps a reserved scope a host
+grants.
+
+A `devices.opened` event reaches every `onEvent` listener with the same port. A
+listener that does not own the port returns `false`; any other return value,
+including nothing, means it took the port. The fan-out closes a port that no
+listener is registered for or that every listener declined, so a listener
+never closes a port another one may be reading.
+
 **App reports.** With the `observations.report` scope, an app reports values
 for the metrics its manifest declares under `reports` (`metricId`, `unit`).
 Each value is `{ id, metricId, value, startUtcMs, endUtcMs?, tzOffsetMinutes,

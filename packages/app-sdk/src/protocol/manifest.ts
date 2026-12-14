@@ -44,6 +44,14 @@ export const MANIFEST_SCOPES = Object.freeze([
 	"sync.request",
 	/** Report values for the metrics declared under `reports`; stored labeled app-reported. */
 	"observations.report",
+] as const);
+
+/**
+ * The scope that lets an app open one sensor. Each is reserved until the host
+ * feature behind it ships, so a manifest cannot ask for one yet unless the
+ * validator or the dev host is told to enable it.
+ */
+export const SENSOR_SCOPES = Object.freeze([
 	/** Open the camera port; needs a `sensors` entry for `camera`. */
 	"camera.read",
 	/** Open the microphone port; needs a `sensors` entry for `microphone`. */
@@ -55,22 +63,29 @@ export const MANIFEST_SCOPES = Object.freeze([
 	/** Open a body-sensor port; needs a `sensors` entry for `body-sensor`. */
 	"body-sensor.read",
 ] as const);
-
-export type ManifestScope = (typeof MANIFEST_SCOPES)[number];
+export type SensorScope = (typeof SENSOR_SCOPES)[number];
 
 /**
  * Scope names held back for later, so a package that needs one can arrive
- * without a protocol change. A manifest may not ask for them yet.
+ * without a protocol change. A manifest may not ask for them yet; pass them
+ * in `enableReserved` to `validateManifest` (or the dev host) to try one early.
  *
+ * - the sensor scopes: each opens when the host feature behind it ships.
  * - `wearables.read`: read the person's wearable observations, for a future
  *   developer-facing wearables package.
  */
-export const RESERVED_SCOPES = Object.freeze(["wearables.read"] as const);
+export const RESERVED_SCOPES = Object.freeze([
+	...SENSOR_SCOPES,
+	"wearables.read",
+] as const);
 export type ReservedScope = (typeof RESERVED_SCOPES)[number];
 
+/** Every scope a manifest or a host reply can carry. */
+export type ManifestScope = (typeof MANIFEST_SCOPES)[number] | ReservedScope;
+
 /** The scope that lets an app open one sensor. */
-export function sensorScope(capability: SensorCapability): ManifestScope {
-	return `${capability}.read` as ManifestScope;
+export function sensorScope(capability: SensorCapability): SensorScope {
+	return `${capability}.read` as SensorScope;
 }
 
 export function isReservedScope(value: unknown): value is ReservedScope {
@@ -200,14 +215,25 @@ export interface AppManifestV1 {
 	sensors?: SensorDeclarationV1[];
 }
 
+/** A scope this client can read: an active one or a reserved one a host may already grant. */
 export function isManifestScope(value: unknown): value is ManifestScope {
 	return (
 		typeof value === "string" &&
-		(MANIFEST_SCOPES as readonly string[]).includes(value)
+		((MANIFEST_SCOPES as readonly string[]).includes(value) ||
+			(RESERVED_SCOPES as readonly string[]).includes(value))
 	);
 }
 
-export function validateManifest(value: unknown): Validation<AppManifestV1> {
+export interface ValidateManifestOptions {
+	/** Reserved scopes this host already serves; a manifest may ask for them. */
+	enableReserved?: readonly ReservedScope[];
+}
+
+export function validateManifest(
+	value: unknown,
+	options: ValidateManifestOptions = {},
+): Validation<AppManifestV1> {
+	const enabled = new Set<string>(options.enableReserved ?? []);
 	if (!isPlainObject(value)) return { ok: false, issues: ["not an object"] };
 	const issues: string[] = [];
 	if (value.schema !== MANIFEST_SCHEMA)
@@ -231,9 +257,11 @@ export function validateManifest(value: unknown): Validation<AppManifestV1> {
 		issues.push("scopes must be an array");
 	} else {
 		for (const s of scopes)
-			if (isReservedScope(s))
-				issues.push(`scope ${s} is reserved and cannot be requested yet`);
-			else if (!isManifestScope(s)) issues.push(`unknown scope: ${String(s)}`);
+			if (isReservedScope(s)) {
+				if (!enabled.has(s))
+					issues.push(`scope ${s} is reserved and cannot be requested yet`);
+			} else if (!isManifestScope(s))
+				issues.push(`unknown scope: ${String(s)}`);
 		if (new Set(scopes).size !== scopes.length) issues.push("scopes repeat");
 	}
 

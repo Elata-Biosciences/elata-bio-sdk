@@ -81,6 +81,7 @@ async function setup(
 	const opened: DevDeviceSession[] = [];
 	const app = await connectDev({
 		manifest: m,
+		enableReserved: ["camera.read", "microphone.read"],
 		devices: {
 			catalog: { metrics, features },
 			onOpen: (s) => {

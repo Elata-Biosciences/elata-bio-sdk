@@ -132,38 +132,6 @@ function closeQuietly(port: { close(): void }): void {
 type AnyHandler = (message: ContactlessMessage) => void;
 
 /**
- * Live sessions per channel and capability. A `devices.opened` port reaches
- * every listener of the channel; the listener of a different capability must
- * not drop it silently, because the capability's own session may be gone
- * (closed, or never opened). It closes the port when no live session of the
- * port's capability is left to own it. When two sessions share a capability,
- * both receive the port and the last one to set it up keeps it (the host opens
- * one port per request, and the second replaces the first).
- */
-const liveSessions = new WeakMap<object, Map<string, number>>();
-
-function enterSession(channel: object, capability: string): () => void {
-	let counts = liveSessions.get(channel);
-	if (!counts) {
-		counts = new Map();
-		liveSessions.set(channel, counts);
-	}
-	counts.set(capability, (counts.get(capability) ?? 0) + 1);
-	let left = false;
-	return () => {
-		if (left) return;
-		left = true;
-		const now = (counts.get(capability) ?? 1) - 1;
-		if (now <= 0) counts.delete(capability);
-		else counts.set(capability, now);
-	};
-}
-
-function hasLiveSession(channel: object, capability: string): boolean {
-	return (liveSessions.get(channel)?.get(capability) ?? 0) > 0;
-}
-
-/**
  * Ask the host for a camera or microphone port and handle what it sends.
  *
  * It calls `devices.open` and returns once the host has answered (`prompt` or
@@ -248,24 +216,13 @@ export async function openContactless<C extends PortCapability>(
 		}
 	};
 
-	const onEvent = (event: DeviceEvent) => {
-		if (event.data.capability !== capability) {
-			// Not this session's port. Leave it to the session that owns that
-			// capability, but if none is live, nobody will ever read it: close it.
-			if (
-				event.event === "devices.opened" &&
-				!hasLiveSession(channel, event.data.capability)
-			) {
-				closeQuietly(event.port);
-			}
-			return;
-		}
-		if (closed) {
-			// A port that arrives after close (an event the fan-out had already
-			// copied to this listener) is never listened to; close it.
-			if (event.event === "devices.opened") closeQuietly(event.port);
-			return;
-		}
+	const onEvent = (event: DeviceEvent): false | undefined => {
+		// Decline what this session does not own (another capability, or a
+		// session that is over). It never closes such a port itself: another
+		// listener on the channel may be reading it. The channel closes a port
+		// every listener declined.
+		if (event.data.capability !== capability) return false;
+		if (closed) return false;
 		switch (event.event) {
 			case "devices.state": {
 				const { state, code, detail } = event.data;
@@ -308,10 +265,9 @@ export async function openContactless<C extends PortCapability>(
 				return;
 			}
 			case "devices.opened": {
-				if (refused) {
-					closeQuietly(event.port);
-					return;
-				}
+				// After a refusal this session reads no port; decline it so the
+				// channel closes it unless another listener took it.
+				if (refused) return false;
 				const { kitProtocol } = event.data;
 				if (
 					kitProtocol.name !== KIT_NAME ||
@@ -354,12 +310,7 @@ export async function openContactless<C extends PortCapability>(
 	};
 
 	// Listen before asking, so no event between the answer and now is missed.
-	const leaveSession = enterSession(channel, capability);
-	const channelUnsubscribe = channel.onEvent(onEvent);
-	const unsubscribe = () => {
-		channelUnsubscribe();
-		leaveSession();
-	};
+	const unsubscribe = channel.onEvent(onEvent);
 	try {
 		const request: DevicesOpenParams = { capability };
 		if (options.metrics !== undefined) request.metrics = [...options.metrics];

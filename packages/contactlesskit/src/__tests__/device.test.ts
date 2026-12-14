@@ -7,7 +7,18 @@ import {
 
 const P = "elata.contactless/1";
 
-type Listener = (event: unknown) => void;
+type Listener = (event: unknown) => boolean | void;
+
+/**
+ * Delivers one event the way the app-sdk fan-out does: every listener sees it,
+ * a listener returning false declines it, and a port every listener declined
+ * is closed by the channel.
+ */
+function deliver(listeners: readonly Listener[], event: unknown): void {
+	const taken = listeners.map((fn) => fn(event) !== false);
+	const e = event as { event?: string; port?: { close(): void } };
+	if (e.event === "devices.opened" && !taken.some(Boolean)) e.port?.close();
+}
 
 /** A fake app-sdk device channel the test drives by hand. */
 function fakeChannel(answer: "prompt" | "acquiring" | Error = "prompt") {
@@ -32,15 +43,22 @@ function fakeChannel(answer: "prompt" | "acquiring" | Error = "prompt") {
 	return {
 		channel: channel as never,
 		opened,
-		emit: (event: unknown) => listener?.(event),
+		emit: (event: unknown) => {
+			if (listener) deliver([listener], event);
+		},
 		/**
 		 * Delivers to the listener even after it unsubscribed, the way a fan-out
 		 * that already copied its listener list does when an earlier listener
 		 * closes the session in the same turn.
 		 */
-		emitToStale: (event: unknown) => everRegistered?.(event),
+		emitToStale: (event: unknown) => {
+			if (everRegistered) deliver([everRegistered], event);
+		},
 		get listening() {
 			return listener !== null;
+		},
+		get listener() {
+			return listener;
 		},
 	};
 }
@@ -60,9 +78,9 @@ function sharedChannel() {
 	};
 	return {
 		channel: channel as never,
-		emit: (event: unknown) => {
-			for (const fn of [...listeners]) fn(event);
-		},
+		emit: (event: unknown) => deliver([...listeners], event),
+		/** An app's own listener next to the kit sessions. */
+		listen: (fn: Listener) => channel.onEvent(fn),
 	};
 }
 
@@ -417,6 +435,52 @@ describe("openContactless", () => {
 		expect(late.attached).toBe(false);
 		expect(mic.port).toBeNull();
 		mic.close();
+	});
+
+	it("leaves a port of another capability to the app listener that reads it", async () => {
+		const host = sharedChannel();
+		const mic = await openContactless(host.channel, {
+			capability: "microphone",
+			metrics: [],
+		});
+		const attached: string[] = [];
+		host.listen((e) => {
+			const ev = e as { event: string; data: { capability: string } };
+			if (ev.event === "devices.opened" && ev.data.capability === "eeg")
+				attached.push(ev.data.capability);
+		});
+		const eeg = fakePort();
+		host.emit(openedEvent(eeg.port, { capability: "eeg" }));
+		expect(attached).toEqual(["eeg"]);
+		expect(eeg.port.close).not.toHaveBeenCalled();
+		mic.close();
+	});
+
+	it("leaves a camera port to an app listener when only a microphone session exists", async () => {
+		const host = sharedChannel();
+		const mic = await openContactless(host.channel, {
+			capability: "microphone",
+			metrics: [],
+		});
+		host.listen(() => undefined);
+		const cam = fakePort();
+		host.emit(openedEvent(cam.port, { capability: "camera" }));
+		expect(cam.port.close).not.toHaveBeenCalled();
+		expect(mic.port).toBeNull();
+		mic.close();
+	});
+
+	it("never closes a port itself when it is not the owner", async () => {
+		const host = fakeChannel();
+		const session = await openContactless(host.channel, {
+			capability: "camera",
+			metrics: [],
+		});
+		const result = (
+			host.listener as unknown as (e: unknown) => boolean | void
+		)(openedEvent(fakePort().port, { capability: "microphone" }));
+		expect(result).toBe(false);
+		session.close();
 	});
 
 	it("rejects ready with disposed when closed before the port arrives, without an unhandled rejection", async () => {
