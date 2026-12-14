@@ -28,6 +28,7 @@ Every published package ships a **`README.md`** in the npm tarball, and most als
 | `packages/app-payments` | In-app purchases for sandboxed appstore apps | no |
 | `packages/app-state` | Per-user, per-app key-value storage for sandboxed appstore apps | no |
 | `packages/contactlesskit` | Client for the host-owned camera/microphone port: typed messages, tolerant parser, catalog types | no |
+| `packages/devices` | Client for the host-owned headband/body-sensor port: `devices.open` helper, derived-value messages, tolerant parser | no |
 | `packages/biosignal-session` | Local-first biosignal recording: contracts, wire protocol, Arrow chunks | yes |
 | `packages/biosignal-analytics` | Local analytics: metric registry, WASM EEG features, HRV, headline scores | yes |
 | `packages/create-elata-demo` | App scaffolder and templates | yes |

@@ -75,8 +75,11 @@ export interface DevDeviceSession {
 	readonly port: MessagePort;
 	/** Tell the app a state change (`devices.state`). */
 	setState(state: string, extra?: { code?: string; detail?: string }): void;
-	/** The person took the grant back: `devices.revoked`, then the port closes. */
-	revoke(): void;
+	/**
+	 * The person took the grant back: `devices.revoked`, then the port closes.
+	 * Give `groups` to say which groups were switched off.
+	 */
+	revoke(groups?: readonly string[]): void;
 	/** Closes the port without an event, as when the app tab goes away. */
 	close(): void;
 }
@@ -92,8 +95,20 @@ export interface DevDevicesOptions {
 	hostOnlyGroups?: readonly string[];
 	/** Intent words the host knows. Default `["spot", "monitor"]`. */
 	intents?: readonly string[];
-	/** The kit protocol the port speaks. Default `elata.contactless` at 1. */
+	/**
+	 * The kit protocol every port speaks. Default: `elata.devices` at 1 for
+	 * `headband` and `body-sensor`, `elata.contactless` at 1 for the rest.
+	 */
 	kitProtocol?: { name: string; version: number };
+	/**
+	 * Capabilities whose port waits for the person, as a headband does after a
+	 * page load: the browser forgets the pairing, so the person clicks Connect
+	 * in the host's sheet again. `devices.open` answers `acquiring`, the app
+	 * gets `devices.state` `acquiring`, and the port arrives only when
+	 * `DevTarget.connectDevice` is called. Default: none, every port arrives at
+	 * once.
+	 */
+	connectByClick?: readonly string[];
 	/** Called once the port is delivered; drive it from here. */
 	onOpen?(session: DevDeviceSession): void;
 }
@@ -116,6 +131,11 @@ export interface DevTarget extends ConformanceTarget {
 	reportedObservations(appId: string): MetricObservationV1[];
 	/** The device sessions currently open for one app. */
 	deviceSessions(appId: string): DevDeviceSession[];
+	/**
+	 * The person clicks Connect for a capability listed in `connectByClick`:
+	 * the waiting `devices.open` gets its port. False when nothing waits.
+	 */
+	connectDevice(appId: string, capability: string): boolean;
 }
 
 type Row = RecordV1 & { appId: string; seq: number };
@@ -127,6 +147,11 @@ export function createDevTarget(options: DevTargetOptions = {}): DevTarget {
 	const rows: Row[] = [];
 	const reports = new Map<string, MetricObservationV1>();
 	const sessions = new Map<string, Map<string, DevSession>>();
+	/** Opens waiting for the person's click, by app and capability. */
+	const waiting = new Map<
+		string,
+		Map<string, { deliver(): void; cancel(): void }>
+	>();
 	let seq = 0;
 	let lastMs = 0;
 	let portCount = 0;
@@ -140,6 +165,13 @@ export function createDevTarget(options: DevTargetOptions = {}): DevTarget {
 		identityValues: options.identityValues ?? [],
 		records: (appId) => rows.filter((r) => r.appId === appId).map(strip),
 		deviceSessions: (id) => [...(sessions.get(id)?.values() ?? [])],
+		connectDevice(appId, capability) {
+			const pending = waiting.get(appId)?.get(capability);
+			if (!pending) return false;
+			waiting.get(appId)?.delete(capability);
+			pending.deliver();
+			return true;
+		},
 		reportedObservations: (appId) =>
 			[...reports.values()]
 				.filter((o) => o.provenance.configId === appId)
@@ -184,6 +216,8 @@ export function createDevTarget(options: DevTargetOptions = {}): DevTarget {
 			) => {
 				// A second open of the same capability replaces the first port.
 				mine().get(capability)?.close();
+				waiting.get(appId)?.get(capability)?.cancel();
+				waiting.get(appId)?.delete(capability);
 				const channel = new MessageChannel();
 				const hostPort = channel.port1;
 				const session: DevSession = {
@@ -200,10 +234,15 @@ export function createDevTarget(options: DevTargetOptions = {}): DevTarget {
 							event: "devices.state",
 							data: { capability, state, ...extra },
 						}),
-					revoke() {
+					revoke(groups) {
 						if (mine().get(capability) !== session) return;
 						mine().delete(capability);
-						emit({ event: "devices.revoked", data: { capability } });
+						emit({
+							event: "devices.revoked",
+							data: groups
+								? { capability, groups: [...groups] }
+								: { capability },
+						});
 						hostPort.close();
 					},
 					close() {
@@ -211,21 +250,35 @@ export function createDevTarget(options: DevTargetOptions = {}): DevTarget {
 						hostPort.close();
 					},
 				};
-				mine().set(capability, session);
 				respond({ id, ok: true, result: { state: "acquiring" } });
-				const data: DevicesOpenedEventData = {
-					capability,
-					portId: `dev-port-${++portCount}`,
-					kitProtocol: dev.kitProtocol ?? {
-						name: "elata.contactless",
-						version: 1,
-					},
-					t0EpochMs: now(),
-					tzOffsetMinutes: -new Date().getTimezoneOffset(),
+				const deliver = () => {
+					mine().set(capability, session);
+					const data: DevicesOpenedEventData = {
+						capability,
+						portId: `dev-port-${++portCount}`,
+						kitProtocol: dev.kitProtocol ?? defaultKitProtocol(capability),
+						t0EpochMs: now(),
+						tzOffsetMinutes: -new Date().getTimezoneOffset(),
+						groups: [...granted.groups],
+					};
+					emit({ event: "devices.opened", data }, [channel.port2]);
+					session.setState("running");
+					queueMicrotask(() => dev.onOpen?.(session));
 				};
-				emit({ event: "devices.opened", data }, [channel.port2]);
-				session.setState("running");
-				queueMicrotask(() => dev.onOpen?.(session));
+				if (!dev.connectByClick?.includes(capability)) return deliver();
+				let mineWaiting = waiting.get(appId);
+				if (!mineWaiting) {
+					mineWaiting = new Map();
+					waiting.set(appId, mineWaiting);
+				}
+				mineWaiting.set(capability, {
+					deliver,
+					cancel() {
+						channel.port1.close();
+						channel.port2.close();
+					},
+				});
+				session.setState("acquiring");
 			};
 
 			const serve = (request: ClientRequest, m: AppManifestV1) => {
@@ -487,6 +540,10 @@ export function createDevTarget(options: DevTargetOptions = {}): DevTarget {
 				},
 				close() {
 					listener = null;
+					// A reload ends the page: a port still waiting for the click never comes.
+					for (const pending of waiting.get(appId)?.values() ?? [])
+						pending.cancel();
+					waiting.delete(appId);
 				},
 			};
 			return transport;
@@ -499,6 +556,16 @@ type DevSession = {
 };
 
 const DEV_CATALOG_PAGE = 100;
+
+/** The port protocol each capability's kit reads. */
+function defaultKitProtocol(capability: string): {
+	name: string;
+	version: number;
+} {
+	return capability === "headband" || capability === "body-sensor"
+		? { name: "elata.devices", version: 1 }
+		: { name: "elata.contactless", version: 1 };
+}
 const DEV_INTENTS: readonly string[] = ["spot", "monitor"];
 
 const hostOnlyOf = (dev: DevDevicesOptions): ReadonlySet<string> =>

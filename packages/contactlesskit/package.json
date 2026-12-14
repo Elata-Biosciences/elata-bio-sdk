@@ -27,6 +27,10 @@
 		"./host": {
 			"types": "./dist/host/index.d.ts",
 			"import": "./dist/host/index.js"
+		},
+		"./core": {
+			"types": "./dist/core/index.d.ts",
+			"import": "./dist/core/index.js"
 		}
 	},
 	"files": ["dist", "README.md"],

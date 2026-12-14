@@ -57,8 +57,8 @@ never an error. On the microphone port `features` carries only the kinds in
 ## Wire format
 
 - `state`: `{seq, tMs, state}`. The state vocabulary is open.
-- `metric`: `{seq, metricId, metricVersion, tMs, windowMs, value | null,
-  exclusionReason?, quality, coverage, confidence?, evidence}`. The window is
+- `metric`: `{seq, metricId, metricVersion, channel?, tMs, windowMs,
+  value | null, exclusionReason?, quality, coverage, confidence?, evidence}`. The window is
   `[tMs - windowMs, tMs]`. `value` is `null` for an excluded window.
 - `features`: `{seq, kind, kindVersion, tMs, shape, data}`. `data` is flattened
   row-major over `shape`, so `data.length` is the product of `shape`. A `null`
@@ -128,7 +128,20 @@ camera.close();
   `validateMetricObservation` before you store one.
 
 If you already hold a port, `subscribeContactlessPort(port, capability,
-handlers)` is the lower-level call `openContactless` uses.
+handlers)` delivers its messages the same way.
+
+`ready` and `port` also carry `groups`, the grant groups the host states it
+granted on the port, and a `revoked` device state carries the groups the person
+switched off, when the host says. A `metric` may carry `channel`, the sensor
+channel the value is for; a channel is never part of `metricId`.
+
+### Shared port core (`@elata-biosciences/contactlesskit/core`)
+
+The readers for `state`, `metric` and `reading` and the device session that
+`openContactless` is built on. The devices kit (`@elata-biosciences/devices`,
+headband and body-sensor ports) uses the same entry, so a rule about those
+messages or about opening a port is written once. Apps import the package root
+instead.
 
 ### Outside the Elata host
 

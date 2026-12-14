@@ -2455,6 +2455,13 @@ case "$cmd" in
             test_summaries+=("$(summarize_jest_log "contactlesskit Jest suite" "$contactlesskit_log")")
         fi
 
+        if [[ -d "packages/devices" ]]; then
+            print_test_section "RUNS  devices Jest"
+            devices_log="$(create_test_log)"
+            run_test_command "$devices_log" run_pkg_script "packages/devices" "test" "--runInBand"
+            test_summaries+=("$(summarize_jest_log "devices Jest suite" "$devices_log")")
+        fi
+
         if [[ -d "packages/app-sdk" ]]; then
             print_test_section "RUNS  app-sdk layering + Jest"
             app_sdk_log="$(create_test_log)"

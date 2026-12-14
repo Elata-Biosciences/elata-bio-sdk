@@ -258,6 +258,31 @@ describe("openContactless", () => {
 		session.close();
 	});
 
+	it("states the granted groups on the port and the switched-off groups on revocation", async () => {
+		const host = fakeChannel();
+		const session = await openContactless(host.channel, {
+			capability: "camera",
+			groups: ["camera.heart", "camera.expression"],
+		});
+		const states: unknown[] = [];
+		session.onDeviceState((s) => states.push(s));
+		const port = fakePort();
+		host.emit(openedEvent(port.port, { groups: ["camera.heart"] }));
+		await expect(session.ready).resolves.toMatchObject({
+			groups: ["camera.heart"],
+		});
+		host.emit({
+			event: "devices.revoked",
+			data: { capability: "camera", groups: ["camera.heart"] },
+		});
+		expect(states.at(-1)).toEqual({
+			state: "revoked",
+			code: "permission_revoked",
+			groups: ["camera.heart"],
+		});
+		session.close();
+	});
+
 	it("swaps the port when the host opens the capability again", async () => {
 		const host = fakeChannel();
 		const session = await openContactless(host.channel, {

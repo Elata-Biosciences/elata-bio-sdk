@@ -93,7 +93,15 @@ The **client for the host-owned camera and microphone port**. The host owns the
 sensors; an app gets typed plain-data messages (`live`, `beat`, `metric`,
 `features`, `reading`, ...) over a `MessagePort`, never frames or audio. It has
 a tolerant parser and catalog types, and imports nothing from the engine, DOM,
-camera or Bluetooth code. Not registered as a release target yet.
+camera or Bluetooth code. Its `./core` entry holds the message readers and the
+device session that both kits share. Not registered as a release target yet.
+
+### `packages/devices`
+
+The **client for the host-owned headband and body-sensor ports**
+(`elata.devices/1`). The host pairs the device and sends derived values only
+(`state`, `metric` with `channel`, `reading`); the app never touches Bluetooth.
+Built on `contactlesskit/core`. Not registered as a release target yet.
 
 ### `packages/biosignal-session`
 
