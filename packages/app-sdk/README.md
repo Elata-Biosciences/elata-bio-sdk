@@ -116,6 +116,23 @@ It refuses with `scope_denied` a sensor whose `<capability>.read` scope the
 manifest lacks, and a group, feature or metric the manifest's `sensors` entry
 does not declare.
 
+`devices.opened` may carry `groups`, the grant groups the person granted on
+that port, and `devices.revoked` may carry `groups`, the groups the person just
+switched off. A missing `groups` means "not stated", never "none", and a
+malformed list is dropped while the event is kept. `DEVICE_STATE_DETAILS` lists
+the `detail` tokens hosts send today: `prompt_timeout` and `browser_blocked`
+with `denied`, `in_use` and `capacity` with `unavailable`, and `user`,
+`time_limit`, `hidden` and `spot_done` with `stopped`. The vocabulary is open:
+keep a token you do not know and treat it like no detail.
+
+The dev host (`connectDev`, `startDevHost`) speaks `elata.devices/1` on
+`headband` and `body-sensor` ports and `elata.contactless/1` on the others,
+states the granted groups on `devices.opened`, and `revoke(groups)` states the
+groups switched off. List a capability in `devices.connectByClick` to make its
+port wait the way a headband does after a page load: `devices.open` answers
+`acquiring`, the app gets `devices.state` `acquiring`, and the port arrives
+only when `target.connectDevice(appId, capability)` is called.
+
 **Sensors.** An app asks for a sensor with a scope (`camera.read`,
 `microphone.read`, `interaction.read`, `headband.read`, `body-sensor.read`)
 and a manifest `sensors` entry: `{ capability, groups, features?, purpose }`.

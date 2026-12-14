@@ -294,11 +294,41 @@ export interface DevicesOpenedEventData {
 	t0EpochMs?: number;
 	/** Minutes east of UTC at `t0EpochMs`. */
 	tzOffsetMinutes?: number;
+	/**
+	 * The grant groups the person granted on this port, so an app that asked
+	 * for more knows what it got. Missing means "not stated", never "none".
+	 */
+	groups?: string[];
 }
 
 export interface DevicesRevokedEventData {
 	capability: DeviceCapability;
+	/**
+	 * The grant groups the person just switched off. Missing means "not
+	 * stated", never "none". The port closes either way; the app may call
+	 * `devices.open` again for the groups still granted.
+	 */
+	groups?: string[];
 }
+
+/**
+ * The `detail` tokens a host sends with a device state today, by state. The
+ * list documents the vocabulary; it is open, so a reader keeps a token it does
+ * not know and treats it like no detail at all.
+ */
+export const DEVICE_STATE_DETAILS = Object.freeze({
+	/** With code `permission_denied`. */
+	denied: Object.freeze(["prompt_timeout", "browser_blocked"] as const),
+	/** With code `device_unavailable`. */
+	unavailable: Object.freeze(["in_use", "capacity"] as const),
+	/** Why the port closed. */
+	stopped: Object.freeze([
+		"user",
+		"time_limit",
+		"hidden",
+		"spot_done",
+	] as const),
+});
 
 export type HostEvent =
 	| { event: "sync.status"; data: SyncStatusV1 }
@@ -649,6 +679,32 @@ function isDevicesRevoked(data: unknown): data is DevicesRevokedEventData {
 	return isPlainObject(data) && isDeviceCapability(data.capability);
 }
 
+function isGroupList(value: unknown): value is string[] {
+	return (
+		Array.isArray(value) &&
+		value.length <= DEVICE_LIMITS.maxNames &&
+		value.every((g) => nonEmptyString(g, 128))
+	);
+}
+
+/**
+ * `groups` on `devices.opened` and `devices.revoked` is optional and read
+ * tolerantly: a malformed list is dropped, never the event, because the port
+ * and the revocation still hold without it.
+ */
+function withReadableGroups(frame: Record<string, unknown>): HostEvent {
+	const data = frame.data as Record<string, unknown>;
+	if (
+		(frame.event !== "devices.opened" && frame.event !== "devices.revoked") ||
+		data.groups === undefined ||
+		isGroupList(data.groups)
+	) {
+		return frame as unknown as HostEvent;
+	}
+	const { groups: _dropped, ...rest } = data;
+	return { ...frame, data: rest } as unknown as HostEvent;
+}
+
 /** Parses a frame the app receives from the host. */
 export function parseHostMessage(frame: unknown): Validation<HostMessage> {
 	if (!isPlainObject(frame)) return { ok: false, issues: ["not an object"] };
@@ -658,7 +714,7 @@ export function parseHostMessage(frame: unknown): Validation<HostMessage> {
 			(frame.event === "devices.state" && isDevicesState(frame.data)) ||
 			(frame.event === "devices.opened" && isDevicesOpened(frame.data)) ||
 			(frame.event === "devices.revoked" && isDevicesRevoked(frame.data));
-		if (valid) return { ok: true, value: frame as unknown as HostEvent };
+		if (valid) return { ok: true, value: withReadableGroups(frame) };
 		return { ok: false, issues: ["unknown or malformed event"] };
 	}
 	if (typeof frame.id !== "string" || frame.id.length === 0)

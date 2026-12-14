@@ -1,6 +1,7 @@
 import { platformApp } from "../../index";
 import {
 	DEVICE_LIMITS,
+	DEVICE_STATE_DETAILS,
 	MAX_BUFFERED_EVENTS,
 	PROTOCOL_ERROR_CODES,
 	ProtocolError,
@@ -207,6 +208,79 @@ describe("device events", () => {
 		["an event the client does not know", { event: "devices.teleport", data: {} }],
 	])("drops %s", (_label, frame) => {
 		expect(parseHostMessage(frame).ok).toBe(false);
+	});
+
+	it("reads the granted groups on devices.opened and the revoked groups on devices.revoked", () => {
+		expect(
+			parseHostMessage({
+				event: "devices.opened",
+				data: { ...opened, capability: "headband", groups: ["headband.eeg"] },
+			}),
+		).toMatchObject({
+			ok: true,
+			value: { data: { groups: ["headband.eeg"] } },
+		});
+		expect(
+			parseHostMessage({
+				event: "devices.revoked",
+				data: { capability: "camera", groups: ["camera.expression"] },
+			}),
+		).toEqual({
+			ok: true,
+			value: {
+				event: "devices.revoked",
+				data: { capability: "camera", groups: ["camera.expression"] },
+			},
+		});
+	});
+
+	it.each([
+		["not a list", "headband.eeg"],
+		["a list with a number", ["headband.eeg", 3]],
+		["a list with an empty name", [""]],
+		[
+			"a list longer than the limit",
+			Array.from({ length: DEVICE_LIMITS.maxNames + 1 }, (_, i) => `g.n${i}`),
+		],
+	])("drops groups that are %s and keeps the event", (_label, groups) => {
+		const openedFrame = parseHostMessage({
+			event: "devices.opened",
+			data: { ...opened, groups },
+		});
+		expect(openedFrame.ok).toBe(true);
+		if (openedFrame.ok && "event" in openedFrame.value)
+			expect(openedFrame.value.data).not.toHaveProperty("groups");
+		const revoked = parseHostMessage({
+			event: "devices.revoked",
+			data: { capability: "camera", groups },
+		});
+		expect(revoked).toEqual({
+			ok: true,
+			value: { event: "devices.revoked", data: { capability: "camera" } },
+		});
+	});
+
+	it("keeps the stop, denial and unavailable detail tokens, and one it does not know", () => {
+		const details = [
+			...DEVICE_STATE_DETAILS.stopped.map((detail) => ["stopped", detail]),
+			...DEVICE_STATE_DETAILS.denied.map((detail) => ["denied", detail]),
+			...DEVICE_STATE_DETAILS.unavailable.map((detail) => ["unavailable", detail]),
+			["stopped", "some_later_reason"],
+		];
+		expect(DEVICE_STATE_DETAILS.stopped).toEqual([
+			"user",
+			"time_limit",
+			"hidden",
+			"spot_done",
+		]);
+		expect(DEVICE_STATE_DETAILS.denied).toContain("browser_blocked");
+		for (const [state, detail] of details)
+			expect(
+				parseHostMessage({
+					event: "devices.state",
+					data: { capability: "headband", state, detail },
+				}),
+			).toMatchObject({ ok: true, value: { data: { state, detail } } });
 	});
 
 	it("reads the new error codes and a detail token", () => {
