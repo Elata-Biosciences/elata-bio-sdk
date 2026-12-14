@@ -52,7 +52,7 @@
 		"typescript": "5.9.3"
 	},
 	"peerDependencies": {
-		"@elata-biosciences/app-sdk": "workspace:^"
+		"@elata-biosciences/app-sdk": "workspace:>=0.0.0 <1.0.0"
 	},
 	"peerDependenciesMeta": {
 		"@elata-biosciences/app-sdk": {
