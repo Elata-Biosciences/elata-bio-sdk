@@ -212,6 +212,27 @@ describe("parseContactlessMessage", () => {
 		expect(parseContactlessMessage({ ...m, value: { x: 1 } })).toBeNull();
 	});
 
+	it("keeps a metric's channel and drops a metric whose channel is malformed", () => {
+		const m = {
+			proto: P,
+			type: "metric",
+			seq: 1,
+			metricId: "a.b",
+			metricVersion: 1,
+			channel: "left",
+			tMs: 0,
+			windowMs: 1000,
+			value: 1,
+			quality: 1,
+			coverage: 1,
+			evidence: { status: "experimental", claimLevel: "no-claim" },
+		};
+		expect(parseContactlessMessage(m)).toEqual(m);
+		expect(parseContactlessMessage({ ...m, channel: "" })).toBeNull();
+		expect(parseContactlessMessage({ ...m, channel: 7 })).toBeNull();
+		expect(parseContactlessMessage({ ...m, channel: "x".repeat(33) })).toBeNull();
+	});
+
 	it("reads features exactly as the design writes them, nulls included", () => {
 		const f = {
 			proto: P,

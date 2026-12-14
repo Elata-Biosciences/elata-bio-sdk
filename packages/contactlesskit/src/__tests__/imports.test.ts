@@ -3,7 +3,13 @@ import { join } from "node:path";
 
 const SRC = join(__dirname, "..");
 const HOST = join(SRC, "host");
-const files = readdirSync(SRC).filter((f) => f.endsWith(".ts"));
+// The client entry and the shared core it is built on (`./core`).
+const files = [
+	...readdirSync(SRC).filter((f) => f.endsWith(".ts")),
+	...readdirSync(join(SRC, "core"))
+		.filter((f) => f.endsWith(".ts"))
+		.map((f) => `core/${f}`),
+];
 const hostFiles = readdirSync(HOST).filter((f) => f.endsWith(".ts"));
 
 /** The one package this client may import, and only its types. */

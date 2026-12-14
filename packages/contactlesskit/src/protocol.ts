@@ -1,4 +1,12 @@
-import type { MetricObservationV1 } from "@elata-biosciences/app-sdk/protocol";
+import type {
+	Evidence,
+	PortMetricMessage,
+	PortObservation,
+	PortReadingMessage,
+	PortStateMessage,
+} from "./core/wire";
+
+export type { Evidence, MetricValue } from "./core/wire";
 
 /**
  * Wire protocol of the host-owned contactless ports (`elata.contactless/1`).
@@ -29,7 +37,7 @@ export const CONTACTLESS_PROTOCOL = "elata.contactless/1" as const;
  * `@elata-biosciences/app-sdk/protocol`, and only the type: this package
  * imports no code from it.
  */
-export type ContactlessObservation = MetricObservationV1;
+export type ContactlessObservation = PortObservation;
 
 /**
  * `type` of the message that hands a port to a frame outside the Elata host
@@ -89,16 +97,6 @@ export const MICROPHONE_FEATURE_KINDS = ["audio.event_topk"] as const;
 /** Upper bound on the entries in one `features` message. Larger payloads are dropped. */
 export const MAX_FEATURE_VALUES = 4096;
 
-/**
- * Evidence carried with a value. The host sets it; an app cannot. Values the
- * client does not know are passed through as strings and must be treated as
- * "not validated".
- */
-export interface Evidence {
-	status: "experimental" | (string & {});
-	claimLevel: "no-claim" | (string & {});
-}
-
 export interface FaceBox {
 	/** All four fields are fractions of the frame, 0..1. */
 	x: number;
@@ -108,13 +106,7 @@ export interface FaceBox {
 }
 
 /** The device-state vocabulary is open: unknown codes arrive as plain strings. */
-export interface StateMessage {
-	proto: typeof CONTACTLESS_PROTOCOL;
-	type: "state";
-	seq: number;
-	tMs: number;
-	state: string;
-}
+export type StateMessage = PortStateMessage<typeof CONTACTLESS_PROTOCOL>;
 
 export interface GuidanceMessage {
 	proto: typeof CONTACTLESS_PROTOCOL;
@@ -158,35 +150,11 @@ export interface BeatMessage {
 	confidence: number;
 }
 
-export type MetricValue = number | string | boolean | null;
-
 /**
- * One metric value for a window. `windowMs` is the length of the window that
- * ends at `tMs`, so the window is `[tMs - windowMs, tMs]`. `value` is null when
- * the window was excluded, and `exclusionReason` then says why. `evidence` is
- * always present on the wire: the host never sends a metric it has no catalog
- * entry for.
+ * One metric value for a window; see `PortMetricMessage` for the fields. The
+ * shape is shared with the devices kit.
  */
-export interface MetricMessage {
-	proto: typeof CONTACTLESS_PROTOCOL;
-	type: "metric";
-	seq: number;
-	tMs: number;
-	/** A catalog metric id. The client holds no id list; read the catalog. */
-	metricId: string;
-	metricVersion: number;
-	windowMs: number;
-	value: MetricValue;
-	/** Open vocabulary; unknown reasons arrive as plain strings. */
-	exclusionReason?: string;
-	/** 0..1 */
-	quality: number;
-	/** 0..1, the share of the window that had usable input. */
-	coverage: number;
-	/** 0..1, when the producer reports one. */
-	confidence?: number;
-	evidence: Evidence;
-}
+export type MetricMessage = PortMetricMessage<typeof CONTACTLESS_PROTOCOL>;
 
 /**
  * One frame of a feature stream. `shape` lists the dimensions and `data` is
@@ -209,19 +177,8 @@ export interface FeaturesMessage {
 	evidence?: Evidence;
 }
 
-export interface ReadingMessage {
-	proto: typeof CONTACTLESS_PROTOCOL;
-	type: "reading";
-	seq: number;
-	tMs: number;
-	/**
-	 * The committed observation, written by the host. The parser checks its
-	 * schema, ids and value shape; `validateMetricObservation` from app-sdk is
-	 * the full check, and an app that stores the value should run it.
-	 */
-	observation: ContactlessObservation;
-	evidence?: Evidence;
-}
+/** The committed observation, written by the host; see `PortReadingMessage`. */
+export type ReadingMessage = PortReadingMessage<typeof CONTACTLESS_PROTOCOL>;
 
 export type ContactlessMessage =
 	| StateMessage

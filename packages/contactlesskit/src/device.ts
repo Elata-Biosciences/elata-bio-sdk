@@ -1,6 +1,5 @@
 import type {
 	DeviceChannel,
-	DeviceEvent,
 	DevicesOpenParams,
 } from "@elata-biosciences/app-sdk";
 import {
@@ -11,11 +10,16 @@ import {
 	type CatalogFeature,
 	type CatalogMetric,
 } from "./catalog";
+import {
+	openPortSession,
+	type DeviceStateInfo,
+	type ObservedAt,
+	type PortInfo,
+} from "./core/session";
 import { ContactlessError } from "./errors";
-import { subscribeContactlessPort, type Handlers, type PortLike } from "./port";
+import { parseContactlessMessage } from "./parse";
 import {
 	CONTACTLESS_PROTOCOL,
-	PORT_MESSAGE_TYPES,
 	type ContactlessMessage,
 	type PortCapability,
 	type PortMessageType,
@@ -25,53 +29,8 @@ import {
 const KIT_NAME = CONTACTLESS_PROTOCOL.split("/")[0];
 const KIT_VERSION = Number(CONTACTLESS_PROTOCOL.split("/")[1]);
 
-/** What the host says about the port it delivered. */
-export interface PortInfo {
-	portId: string;
-	kitProtocol: { name: string; version: number };
-	/** Wall-clock epoch milliseconds of `tMs = 0` on this port, when the host says. */
-	t0EpochMs?: number;
-	/** Minutes east of UTC at `t0EpochMs`, when the host says. */
-	tzOffsetMinutes?: number;
-}
-
-/** One `devices.state` event for this session's capability. */
-export interface DeviceStateInfo {
-	/** The host's state word. An unknown word arrives as it was sent. */
-	state: string;
-	code?: string;
-	detail?: string;
-}
-
-/** When a value was taken, in the shape an observation's `observedAt` has. */
-export interface ObservedAt {
-	startUtcMs: number;
-	endUtcMs: number;
-	tzOffsetMinutes: number;
-}
-
-/**
- * Epoch times for a window on a port. `tMs` is the window's end on the port's
- * clock and `windowMs` its length. Null when the host did not say when the
- * port's clock started, because then there is no honest wall-clock time.
- */
-export function observedAtFor(
-	info: Pick<PortInfo, "t0EpochMs" | "tzOffsetMinutes">,
-	tMs: number,
-	windowMs = 0,
-): ObservedAt | null {
-	if (info.t0EpochMs === undefined || info.tzOffsetMinutes === undefined) {
-		return null;
-	}
-	if (!Number.isFinite(tMs) || !Number.isFinite(windowMs) || windowMs < 0) {
-		return null;
-	}
-	return {
-		startUtcMs: info.t0EpochMs + tMs - windowMs,
-		endUtcMs: info.t0EpochMs + tMs,
-		tzOffsetMinutes: info.tzOffsetMinutes,
-	};
-}
+export { observedAtFor } from "./core/session";
+export type { DeviceStateInfo, ObservedAt, PortInfo } from "./core/session";
 
 export interface OpenContactlessOptions<C extends PortCapability> {
 	capability: C;
@@ -121,16 +80,6 @@ export interface ContactlessSession<C extends PortCapability> {
 	close(): void;
 }
 
-function closeQuietly(port: { close(): void }): void {
-	try {
-		port.close();
-	} catch {
-		// Already closed.
-	}
-}
-
-type AnyHandler = (message: ContactlessMessage) => void;
-
 /**
  * Ask the host for a camera or microphone port and handle what it sends.
  *
@@ -155,220 +104,20 @@ export async function openContactless<C extends PortCapability>(
 			"name metrics, groups, or both",
 		);
 	}
-	const handlers = new Map<string, Set<AnyHandler>>();
-	const stateListeners = new Set<(state: DeviceStateInfo) => void>();
-	let info: PortInfo | null = null;
-	let port: { close(): void } | null = null;
-	let detach: () => void = () => undefined;
-	let deviceState = "prompt";
-	let closed = false;
-	let settled = false;
-	// True from a denied, unavailable, stopped or revoked state until the host
-	// starts again with a state of its own. A port that arrives meanwhile is
-	// one nobody asked for: it is closed, never listened to.
-	let refused = false;
-	let resolveReady: (info: PortInfo) => void = () => undefined;
-	let rejectReady: (error: ContactlessError) => void = () => undefined;
-	const ready = new Promise<PortInfo>((resolve, reject) => {
-		resolveReady = resolve;
-		rejectReady = reject;
+	const request: DevicesOpenParams = { capability };
+	if (options.metrics !== undefined) request.metrics = [...options.metrics];
+	if (options.groups !== undefined) request.groups = [...options.groups];
+	if (options.features !== undefined) request.features = [...options.features];
+	if (options.intent !== undefined) request.intent = options.intent;
+	if (options.durationS !== undefined) request.durationS = options.durationS;
+	if (options.hints !== undefined) request.hints = { ...options.hints };
+	const session = await openPortSession<ContactlessMessage>(channel, request, {
+		kitProtocol: { name: KIT_NAME, version: KIT_VERSION },
+		parse: (data) => parseContactlessMessage(data, capability),
+		error: (code, message, detail) =>
+			new ContactlessError(code, message, detail),
 	});
-	// A caller that only registers handlers must not see an unhandled rejection.
-	ready.catch(() => undefined);
-	const fail = (error: ContactlessError) => {
-		if (settled) return;
-		settled = true;
-		rejectReady(error);
-	};
-
-	const dispatcher: Record<string, AnyHandler> = {};
-	for (const type of PORT_MESSAGE_TYPES[capability]) {
-		dispatcher[type] = (message) => {
-			for (const handler of [...(handlers.get(type) ?? [])]) {
-				try {
-					handler(message);
-				} catch {
-					// An app handler's error must not break the stream.
-				}
-			}
-		};
-	}
-
-	const dropPort = () => {
-		detach();
-		detach = () => undefined;
-		try {
-			port?.close();
-		} catch {
-			// Already closed.
-		}
-		port = null;
-		info = null;
-	};
-
-	const notify = (state: DeviceStateInfo) => {
-		for (const listener of [...stateListeners]) {
-			try {
-				listener(state);
-			} catch {
-				// An app listener's error must not stop the others.
-			}
-		}
-	};
-
-	const onEvent = (event: DeviceEvent): false | undefined => {
-		// Decline what this session does not own (another capability, or a
-		// session that is over). It never closes such a port itself: another
-		// listener on the channel may be reading it. The channel closes a port
-		// every listener declined.
-		if (event.data.capability !== capability) return false;
-		if (closed) return false;
-		switch (event.event) {
-			case "devices.state": {
-				const { state, code, detail } = event.data;
-				deviceState = state;
-				refused =
-					state === "denied" || state === "unavailable" || state === "stopped";
-				const entry: DeviceStateInfo = { state };
-				if (code !== undefined) entry.code = code;
-				if (detail !== undefined) entry.detail = detail;
-				notify(entry);
-				if (state === "denied" || state === "unavailable") {
-					const fallback =
-						state === "denied" ? "permission_denied" : "device_unavailable";
-					fail(
-						new ContactlessError(
-							code ?? fallback,
-							`the host reported ${state}`,
-							detail,
-						),
-					);
-				} else if (state === "stopped") {
-					dropPort();
-					fail(
-						new ContactlessError(
-							"disposed",
-							"the device stopped before it opened",
-						),
-					);
-				}
-				return;
-			}
-			case "devices.revoked": {
-				refused = true;
-				deviceState = "revoked";
-				dropPort();
-				notify({ state: "revoked", code: "permission_revoked" });
-				fail(
-					new ContactlessError("permission_revoked", "the grant was revoked"),
-				);
-				return;
-			}
-			case "devices.opened": {
-				// After a refusal this session reads no port; decline it so the
-				// channel closes it unless another listener took it.
-				if (refused) return false;
-				const { kitProtocol } = event.data;
-				if (
-					kitProtocol.name !== KIT_NAME ||
-					kitProtocol.version !== KIT_VERSION
-				) {
-					// A port this client cannot read: close it, never listen to it.
-					closeQuietly(event.port);
-					fail(
-						new ContactlessError(
-							"capability_unsupported",
-							`the port speaks ${kitProtocol.name}/${kitProtocol.version}`,
-							"kit_protocol",
-						),
-					);
-					return;
-				}
-				dropPort();
-				const next: PortInfo = {
-					portId: event.data.portId,
-					kitProtocol: { ...kitProtocol },
-				};
-				if (event.data.t0EpochMs !== undefined)
-					next.t0EpochMs = event.data.t0EpochMs;
-				if (event.data.tzOffsetMinutes !== undefined)
-					next.tzOffsetMinutes = event.data.tzOffsetMinutes;
-				port = event.port;
-				info = next;
-				detach = subscribeContactlessPort(
-					event.port as unknown as PortLike,
-					capability,
-					dispatcher as unknown as Handlers<C>,
-				);
-				if (!settled) {
-					settled = true;
-					resolveReady(next);
-				}
-				return;
-			}
-		}
-	};
-
-	// Listen before asking, so no event between the answer and now is missed.
-	const unsubscribe = channel.onEvent(onEvent);
-	try {
-		const request: DevicesOpenParams = { capability };
-		if (options.metrics !== undefined) request.metrics = [...options.metrics];
-		if (options.groups !== undefined) request.groups = [...options.groups];
-		if (options.features !== undefined)
-			request.features = [...options.features];
-		if (options.intent !== undefined) request.intent = options.intent;
-		if (options.durationS !== undefined) request.durationS = options.durationS;
-		if (options.hints !== undefined) request.hints = { ...options.hints };
-		const answer = await channel.open(request);
-		if (!closed && deviceState === "prompt") deviceState = answer.state;
-	} catch (error) {
-		closed = true;
-		unsubscribe();
-		dropPort();
-		throw error;
-	}
-
-	return {
-		capability,
-		get deviceState() {
-			return deviceState;
-		},
-		get port() {
-			return info;
-		},
-		ready,
-		on(type, handler) {
-			const key = type as string;
-			let set = handlers.get(key);
-			if (!set) {
-				set = new Set();
-				handlers.set(key, set);
-			}
-			set.add(handler as unknown as AnyHandler);
-			return () => {
-				set?.delete(handler as unknown as AnyHandler);
-			};
-		},
-		onDeviceState(listener) {
-			stateListeners.add(listener);
-			return () => {
-				stateListeners.delete(listener);
-			};
-		},
-		observedAt(tMs, windowMs) {
-			return info ? observedAtFor(info, tMs, windowMs) : null;
-		},
-		close() {
-			if (closed) return;
-			closed = true;
-			unsubscribe();
-			dropPort();
-			handlers.clear();
-			stateListeners.clear();
-			fail(new ContactlessError("disposed", "the session was closed"));
-		},
-	};
+	return session as unknown as ContactlessSession<C>;
 }
 
 export interface LoadCatalogOptions {
