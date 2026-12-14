@@ -12,6 +12,7 @@ type Listener = (event: unknown) => void;
 /** A fake app-sdk device channel the test drives by hand. */
 function fakeChannel(answer: "prompt" | "acquiring" | Error = "prompt") {
 	let listener: Listener | null = null;
+	let everRegistered: Listener | null = null;
 	const opened: unknown[] = [];
 	const channel = {
 		open: async (params: unknown) => {
@@ -22,6 +23,7 @@ function fakeChannel(answer: "prompt" | "acquiring" | Error = "prompt") {
 		catalog: async () => ({ metrics: [], features: [] }),
 		onEvent: (fn: Listener) => {
 			listener = fn;
+			everRegistered = fn;
 			return () => {
 				listener = null;
 			};
@@ -31,6 +33,12 @@ function fakeChannel(answer: "prompt" | "acquiring" | Error = "prompt") {
 		channel: channel as never,
 		opened,
 		emit: (event: unknown) => listener?.(event),
+		/**
+		 * Delivers to the listener even after it unsubscribed, the way a fan-out
+		 * that already copied its listener list does when an earlier listener
+		 * closes the session in the same turn.
+		 */
+		emitToStale: (event: unknown) => everRegistered?.(event),
 		get listening() {
 			return listener !== null;
 		},
@@ -283,6 +291,73 @@ describe("openContactless", () => {
 		expect(host.listening).toBe(false);
 		expect(port.port.close).toHaveBeenCalled();
 		expect(port.attached).toBe(false);
+		session.close();
+	});
+
+	it("closes a port that arrives after the session closed", async () => {
+		const host = fakeChannel();
+		const session = await openContactless(host.channel, {
+			capability: "camera",
+			metrics: [],
+		});
+		session.close();
+		const late = fakePort();
+		host.emitToStale(openedEvent(late.port));
+		expect(late.port.close).toHaveBeenCalledTimes(1);
+		expect(late.attached).toBe(false);
+	});
+
+	it("closes a port that arrives after the host said denied, unavailable, stopped or revoked", async () => {
+		for (const terminal of ["denied", "unavailable", "stopped"]) {
+			const host = fakeChannel();
+			const session = await openContactless(host.channel, {
+				capability: "camera",
+				metrics: [],
+			});
+			host.emit(stateEvent(terminal));
+			const late = fakePort();
+			host.emit(openedEvent(late.port));
+			expect(late.port.close).toHaveBeenCalledTimes(1);
+			expect(session.port).toBeNull();
+			session.close();
+		}
+		const host = fakeChannel();
+		const session = await openContactless(host.channel, {
+			capability: "camera",
+			metrics: [],
+		});
+		host.emit({ event: "devices.revoked", data: { capability: "camera" } });
+		const late = fakePort();
+		host.emit(openedEvent(late.port));
+		expect(late.port.close).toHaveBeenCalledTimes(1);
+		expect(session.port).toBeNull();
+		session.close();
+	});
+
+	it("opens again after a refusal once the host starts a new request", async () => {
+		const host = fakeChannel();
+		const session = await openContactless(host.channel, {
+			capability: "camera",
+			metrics: [],
+		});
+		host.emit({ event: "devices.revoked", data: { capability: "camera" } });
+		host.emit(stateEvent("acquiring"));
+		const next = fakePort();
+		host.emit(openedEvent(next.port, { portId: "p2" }));
+		expect(next.port.close).not.toHaveBeenCalled();
+		expect(session.port?.portId).toBe("p2");
+		session.close();
+	});
+
+	it("does not touch a port opened for another capability", async () => {
+		const host = fakeChannel();
+		const session = await openContactless(host.channel, {
+			capability: "camera",
+			metrics: [],
+		});
+		const other = fakePort();
+		host.emit(openedEvent(other.port, { capability: "microphone" }));
+		expect(other.port.close).not.toHaveBeenCalled();
 		session.close();
 	});
 

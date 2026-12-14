@@ -121,6 +121,14 @@ export interface ContactlessSession<C extends PortCapability> {
 	close(): void;
 }
 
+function closeQuietly(port: { close(): void }): void {
+	try {
+		port.close();
+	} catch {
+		// Already closed.
+	}
+}
+
 type AnyHandler = (message: ContactlessMessage) => void;
 
 /**
@@ -155,6 +163,10 @@ export async function openContactless<C extends PortCapability>(
 	let deviceState = "prompt";
 	let closed = false;
 	let settled = false;
+	// True from a denied, unavailable, stopped or revoked state until the host
+	// starts again with a state of its own. A port that arrives meanwhile is
+	// one nobody asked for: it is closed, never listened to.
+	let refused = false;
 	let resolveReady: (info: PortInfo) => void = () => undefined;
 	let rejectReady: (error: ContactlessError) => void = () => undefined;
 	const ready = new Promise<PortInfo>((resolve, reject) => {
@@ -205,11 +217,19 @@ export async function openContactless<C extends PortCapability>(
 	};
 
 	const onEvent = (event: DeviceEvent) => {
-		if (closed || event.data.capability !== capability) return;
+		if (event.data.capability !== capability) return;
+		if (closed) {
+			// A port that arrives after close (an event the fan-out had already
+			// copied to this listener) is never listened to; close it.
+			if (event.event === "devices.opened") closeQuietly(event.port);
+			return;
+		}
 		switch (event.event) {
 			case "devices.state": {
 				const { state, code, detail } = event.data;
 				deviceState = state;
+				refused =
+					state === "denied" || state === "unavailable" || state === "stopped";
 				const entry: DeviceStateInfo = { state };
 				if (code !== undefined) entry.code = code;
 				if (detail !== undefined) entry.detail = detail;
@@ -236,6 +256,7 @@ export async function openContactless<C extends PortCapability>(
 				return;
 			}
 			case "devices.revoked": {
+				refused = true;
 				deviceState = "revoked";
 				dropPort();
 				notify({ state: "revoked", code: "permission_revoked" });
@@ -245,13 +266,17 @@ export async function openContactless<C extends PortCapability>(
 				return;
 			}
 			case "devices.opened": {
+				if (refused) {
+					closeQuietly(event.port);
+					return;
+				}
 				const { kitProtocol } = event.data;
 				if (
 					kitProtocol.name !== KIT_NAME ||
 					kitProtocol.version !== KIT_VERSION
 				) {
 					// A port this client cannot read: close it, never listen to it.
-					event.port.close();
+					closeQuietly(event.port);
 					fail(
 						new ContactlessError(
 							"capability_unsupported",
