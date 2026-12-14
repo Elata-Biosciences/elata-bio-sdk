@@ -44,8 +44,42 @@ await headband.ready; // rejects if the person denies or the device is unavailab
 headband.close();
 ```
 
-The app's manifest needs the `headband.read` scope and a `sensors` entry for
-`headband` that declares the groups it asks for.
+### Manifest
+
+The app's manifest needs the `headband.read` scope (or `body-sensor.read`) and a
+`sensors` entry for that capability that declares the groups it asks for:
+
+```ts
+const manifest = {
+	schema: "elata.app-manifest/v1",
+	protocol: { versions: [1] },
+	scopes: ["headband.read"],
+	collections: [],
+	sensors: [
+		{
+			capability: "headband",
+			groups: ["headband.eeg"],
+			purpose: "Show how calm your signal looks.",
+		},
+	],
+};
+```
+
+`headband.read` and `body-sensor.read` are reserved scopes in app-sdk
+(`RESERVED_SCOPES`): `validateManifest` rejects a manifest that asks for one
+unless the host serves it. An Elata host that ships the device feature enables
+the scope on its side; until it does, it answers `scope_denied`. To try the
+kit against app-sdk's dev host, enable the scope there yourself:
+
+```ts
+import { connectDev } from "@elata-biosciences/app-sdk/dev";
+
+const app = await connectDev({
+	manifest,
+	enableReserved: ["headband.read"],
+	devices: { catalog, connectByClick: ["headband"] },
+});
+```
 
 ## How a session goes
 
@@ -81,7 +115,12 @@ The app's manifest needs the `headband.read` scope and a `sensors` entry for
 
 - **Derived values only.** The port carries `state`, `metric` and `reading`.
   Any other type is ignored, so a waveform or sample stream can never reach a
-  handler, and no binary value is read.
+  handler, and no binary value is read. A `metric` value is a finite number,
+  `null`, a boolean or a short label: a string longer than 256 characters
+  (`MAX_METRIC_STRING_LENGTH`) drops the message.
+- **Arguments.** `open` throws `DevicesError` with code `invalid_argument`,
+  before asking the host, for a `capability` other than `headband` or
+  `body-sensor`, and for `groups` or `metrics` given as an empty list.
 - **Channels.** Band powers, alpha peak and signal quality arrive as `metric`
   messages under the catalog's ids with the electrode in `channel` (`af7`,
   `tp9`, ..., `tp_mean` for a mean). A channel is never part of `metricId`.

@@ -1,5 +1,6 @@
 import {
 	DevicesError,
+	type OpenDeviceOptions,
 	createDevicesClient,
 	openDevice,
 } from "../index";
@@ -121,6 +122,21 @@ describe("openDevice", () => {
 		await expect(
 			openDevice(host.channel, { capability: "headband" }),
 		).rejects.toBeInstanceOf(DevicesError);
+		expect(host.opened).toHaveLength(0);
+	});
+
+	it.each([
+		["a capability that is not a device", { capability: "camera", groups: ["camera.face"] }],
+		["no capability", { groups: ["headband.eeg"] }],
+		["empty groups", { capability: "headband", groups: [] }],
+		["empty metrics", { capability: "headband", metrics: [] }],
+		["an empty group id", { capability: "headband", groups: [""] }],
+		["groups that are not a list", { capability: "headband", groups: "headband.eeg" }],
+	])("refuses %s with invalid_argument before asking the host", async (_label, options) => {
+		const host = fakeChannel();
+		await expect(
+			openDevice(host.channel, options as unknown as OpenDeviceOptions),
+		).rejects.toMatchObject({ name: "DevicesError", code: "invalid_argument" });
 		expect(host.opened).toHaveLength(0);
 	});
 

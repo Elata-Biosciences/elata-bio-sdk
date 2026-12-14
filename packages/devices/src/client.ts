@@ -11,6 +11,7 @@ import {
 import { DevicesError } from "./errors";
 import { parseDevicesMessage } from "./parse";
 import {
+	DEVICES_CAPABILITIES,
 	DEVICES_PROTOCOL,
 	type DevicesCapability,
 	type DevicesMessage,
@@ -90,8 +91,32 @@ export async function openDevice(
 	channel: DeviceChannel,
 	options: OpenDeviceOptions,
 ): Promise<DeviceHandle> {
+	if (
+		!(DEVICES_CAPABILITIES as readonly unknown[]).includes(options.capability)
+	) {
+		throw new DevicesError(
+			"invalid_argument",
+			`capability must be one of ${DEVICES_CAPABILITIES.join(", ")}`,
+		);
+	}
 	if (options.metrics === undefined && options.groups === undefined) {
 		throw new DevicesError("invalid_argument", "name groups, metrics, or both");
+	}
+	for (const [name, list] of [
+		["groups", options.groups],
+		["metrics", options.metrics],
+	] as const) {
+		if (list === undefined) continue;
+		if (
+			!Array.isArray(list) ||
+			list.length === 0 ||
+			!list.every((id) => typeof id === "string" && id.length > 0)
+		) {
+			throw new DevicesError(
+				"invalid_argument",
+				`${name} must be a non-empty list of ids`,
+			);
+		}
 	}
 	const request: DevicesOpenParams = { capability: options.capability };
 	if (options.groups !== undefined) request.groups = [...options.groups];

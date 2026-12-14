@@ -42,6 +42,12 @@ export function isVersion(v: unknown): v is number {
 /** The longest `channel` name a metric may carry (`af7`, `tp_mean`, ...). */
 export const MAX_CHANNEL_LENGTH = 32;
 
+/**
+ * The longest string `value` a metric may carry. A string value is a label
+ * (`neutral`, `low`), never a payload, so a longer one drops the message.
+ */
+export const MAX_METRIC_STRING_LENGTH = 256;
+
 const MAX_PLAIN_DEPTH = 8;
 const MAX_PLAIN_NODES = 4096;
 
@@ -205,7 +211,7 @@ export function readMetricMessage<P extends string>(
 	const v = data.value;
 	const valueOk =
 		v === null ||
-		typeof v === "string" ||
+		(typeof v === "string" && v.length <= MAX_METRIC_STRING_LENGTH) ||
 		typeof v === "boolean" ||
 		isFiniteNumber(v);
 	const evidence = readEvidence(data.evidence);

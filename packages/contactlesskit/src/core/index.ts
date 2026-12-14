@@ -3,6 +3,7 @@
 // opens a port through app-sdk. Apps import a kit's root entry instead.
 export {
 	MAX_CHANNEL_LENGTH,
+	MAX_METRIC_STRING_LENGTH,
 	isFiniteNumber,
 	isNonEmptyString,
 	isPlainData,

@@ -1,3 +1,4 @@
+import { MAX_METRIC_STRING_LENGTH } from "@elata-biosciences/contactlesskit/core";
 import {
 	DEVICES_MESSAGE_TYPES,
 	DEVICES_PROTOCOL,
@@ -95,6 +96,16 @@ describe("parseDevicesMessage", () => {
 			).toBeNull();
 		},
 	);
+
+	it("reads a short label as a value and drops an oversized string", () => {
+		expect(MAX_METRIC_STRING_LENGTH).toBe(256);
+		const longest = "x".repeat(MAX_METRIC_STRING_LENGTH);
+		expect(parseDevicesMessage({ ...metric, value: "low" })).toEqual({ ...metric, value: "low" });
+		expect(parseDevicesMessage({ ...metric, value: true })).toEqual({ ...metric, value: true });
+		expect(parseDevicesMessage({ ...metric, value: longest })).toEqual({ ...metric, value: longest });
+		expect(parseDevicesMessage({ ...metric, value: `${longest}x` })).toBeNull();
+		expect(parseDevicesMessage({ ...metric, value: "x".repeat(1024 * 1024) })).toBeNull();
+	});
 
 	it("drops unknown extra fields", () => {
 		expect(parseDevicesMessage({ ...metric, rawEeg: [1, 2] })).toEqual(metric);
