@@ -1,156 +1,135 @@
 /**
- * Wire protocol between the sandboxed app (client) and the appstore host.
+ * Wire protocol v2 between a sandboxed app (client) and the appstore host.
  *
- * One-shot request/response over `window.parent.postMessage`. The app sends an
- * `elata:iap:request`; the parent renders a payment modal outside the iframe
- * and replies with an `elata:iap:result` matching on `requestId`.
+ * Every message is a one-shot request/response over `window.parent.postMessage`.
+ * The app sends `{ type: "elata:pay:<op>", v: 2, requestId, ... }`; the host
+ * replies with `{ type: "elata:pay:<op>:result", v: 2, requestId, ... }`.
  *
- * The host (PlayHeader) validates `event.origin === embedOrigin` before
- * accepting a request. The app sends with target origin `"*"` because it does
- * not know its parent's origin; the host-side origin check is what matters.
+ * The host validates `event.origin` against the app's registered embed origin
+ * and replies to that exact origin. The app sends with target origin `"*"`
+ * because it does not know its parent's origin; the host-side origin check is
+ * what matters, and the client only accepts replies whose `source` is its own
+ * parent window.
+ *
+ * Money never crosses this channel except as display strings: the host always
+ * prices from its own records.
+ *
+ * Protocol v1 (`elata:iap:*`, package 0.x) is retired. The host answers v1
+ * messages with an `sdk_outdated` error, and this package no longer speaks it.
  */
 
-export const PROTOCOL_VERSION = 1 as const;
-export const REQUEST_MESSAGE_TYPE = "elata:iap:request" as const;
-export const RESULT_MESSAGE_TYPE = "elata:iap:result" as const;
-export const HAS_ITEM_MESSAGE_TYPE = "elata:iap:hasItem" as const;
-export const HAS_ITEM_RESULT_MESSAGE_TYPE = "elata:iap:hasItem:result" as const;
-export const LIST_OWNED_MESSAGE_TYPE = "elata:iap:listOwned" as const;
-export const LIST_OWNED_RESULT_MESSAGE_TYPE =
-	"elata:iap:listOwned:result" as const;
-export const GET_CATALOG_MESSAGE_TYPE = "elata:iap:getCatalog" as const;
-export const GET_CATALOG_RESULT_MESSAGE_TYPE =
-	"elata:iap:getCatalog:result" as const;
+export const PROTOCOL_VERSION = 2 as const;
+
+export const PAY_MESSAGE_TYPES = {
+	purchase: "elata:pay:purchase",
+	purchaseResult: "elata:pay:purchase:result",
+	topUp: "elata:pay:topUp",
+	topUpResult: "elata:pay:topUp:result",
+	getBalance: "elata:pay:getBalance",
+	getBalanceResult: "elata:pay:getBalance:result",
+	hasItem: "elata:pay:hasItem",
+	hasItemResult: "elata:pay:hasItem:result",
+	listOwned: "elata:pay:listOwned",
+	listOwnedResult: "elata:pay:listOwned:result",
+	getCatalog: "elata:pay:getCatalog",
+	getCatalogResult: "elata:pay:getCatalog:result",
+} as const;
+
+export type PayRequestType =
+	| typeof PAY_MESSAGE_TYPES.purchase
+	| typeof PAY_MESSAGE_TYPES.topUp
+	| typeof PAY_MESSAGE_TYPES.getBalance
+	| typeof PAY_MESSAGE_TYPES.hasItem
+	| typeof PAY_MESSAGE_TYPES.listOwned
+	| typeof PAY_MESSAGE_TYPES.getCatalog;
+
+export type PayResultType = `${PayRequestType}:result`;
 
 /** Host-enforced bounds on `requestId` length. Mirror these on the client. */
 export const REQUEST_ID_MIN_LENGTH = 8;
 export const REQUEST_ID_MAX_LENGTH = 128;
 
-export interface IapRequestMessage {
-	type: typeof REQUEST_MESSAGE_TYPE;
+/** Decimal USD with at most 6 fractional digits, e.g. `"5"` or `"0.05"`. */
+export const USD_DECIMAL_PATTERN = /^\d+(\.\d{1,6})?$/;
+
+interface PayEnvelope {
+	v: typeof PROTOCOL_VERSION;
 	requestId: string;
+}
+
+export interface PayPurchaseMessage extends PayEnvelope {
+	type: typeof PAY_MESSAGE_TYPES.purchase;
 	contentId: number;
-	/** Display hint only — the host refetches the authoritative price. */
-	priceUsdc?: string;
+	/** Display hint only. The host prices from its own records. */
+	priceUsd?: string;
 	title?: string;
 	description?: string;
 }
 
-export type IapStatus = "success" | "cancelled" | "error";
-
-export interface IapResultMessage {
-	type: typeof RESULT_MESSAGE_TYPE;
-	requestId: string;
-	status: IapStatus;
-	txHash?: string;
-	error?: string;
+export interface PayTopUpMessage extends PayEnvelope {
+	type: typeof PAY_MESSAGE_TYPES.topUp;
+	/** Decimal USD the top-up UI may pre-fill. */
+	suggestedUsd?: string;
 }
 
-export function isIapResultMessage(value: unknown): value is IapResultMessage {
-	if (!value || typeof value !== "object") return false;
-	const v = value as Record<string, unknown>;
-	if (v.type !== RESULT_MESSAGE_TYPE) return false;
-	if (typeof v.requestId !== "string") return false;
-	if (
-		v.status !== "success" &&
-		v.status !== "cancelled" &&
-		v.status !== "error"
-	) {
-		return false;
-	}
-	return true;
+export interface PayGetBalanceMessage extends PayEnvelope {
+	type: typeof PAY_MESSAGE_TYPES.getBalance;
 }
 
-/**
- * Entitlement query: does the session user own a given offchain item?
- * Reply is `IapHasItemResultMessage`.
- */
-export interface IapHasItemMessage {
-	type: typeof HAS_ITEM_MESSAGE_TYPE;
-	requestId: string;
+export interface PayHasItemMessage extends PayEnvelope {
+	type: typeof PAY_MESSAGE_TYPES.hasItem;
 	contentId: number;
 }
 
-export interface IapHasItemResultMessage {
-	type: typeof HAS_ITEM_RESULT_MESSAGE_TYPE;
-	requestId: string;
-	/** Present when the query succeeded. */
-	owned?: boolean;
-	/** Present when the query failed (e.g. `not_authenticated`, `fetch_failed`). */
-	error?: string;
+export interface PayListOwnedMessage extends PayEnvelope {
+	type: typeof PAY_MESSAGE_TYPES.listOwned;
 }
 
-export function isIapHasItemResultMessage(
-	value: unknown,
-): value is IapHasItemResultMessage {
-	if (!value || typeof value !== "object") return false;
-	const v = value as Record<string, unknown>;
-	if (v.type !== HAS_ITEM_RESULT_MESSAGE_TYPE) return false;
-	if (typeof v.requestId !== "string") return false;
-	return true;
+export interface PayGetCatalogMessage extends PayEnvelope {
+	type: typeof PAY_MESSAGE_TYPES.getCatalog;
 }
+
+export type PayRequestMessage =
+	| PayPurchaseMessage
+	| PayTopUpMessage
+	| PayGetBalanceMessage
+	| PayHasItemMessage
+	| PayListOwnedMessage
+	| PayGetCatalogMessage;
 
 /**
- * Entitlement query: list every offchain `contentId` the session user owns
- * for this app. Reply is `IapListOwnedResultMessage`.
- */
-export interface IapListOwnedMessage {
-	type: typeof LIST_OWNED_MESSAGE_TYPE;
-	requestId: string;
-}
-
-export interface IapListOwnedResultMessage {
-	type: typeof LIST_OWNED_RESULT_MESSAGE_TYPE;
-	requestId: string;
-	ownedContentIds?: number[];
-	error?: string;
-}
-
-export function isIapListOwnedResultMessage(
-	value: unknown,
-): value is IapListOwnedResultMessage {
-	if (!value || typeof value !== "object") return false;
-	const v = value as Record<string, unknown>;
-	if (v.type !== LIST_OWNED_RESULT_MESSAGE_TYPE) return false;
-	if (typeof v.requestId !== "string") return false;
-	return true;
-}
-
-/**
- * A single offchain item listing as returned by `getCatalog()`. Mirrors the
- * host's `/api/apps/[tokenAddress]/catalog` response shape.
+ * A single item listing as returned by `getCatalog()`.
  */
 export interface CatalogItem {
 	contentId: number;
 	title: string;
 	description?: string | null;
 	imageUrl?: string | null;
-	/** USDC price in base units (6 decimals). e.g. `"50000"` = $0.05. */
-	priceUsdc: string;
+	/** Decimal USD, e.g. `"0.05"`. */
+	priceUsd: string;
+	/** USDC base units (6 decimals), e.g. `"50000"` for $0.05. */
+	priceBaseUnits: string;
+}
+
+/** Any reply from the host: the envelope plus op-specific fields. */
+export interface PayResultMessage extends PayEnvelope {
+	type: PayResultType;
+	[field: string]: unknown;
 }
 
 /**
- * Catalog query: list every active offchain item the host has registered
- * for this app. Reply is `IapGetCatalogResultMessage`.
+ * True when `value` is a v2 reply of the given result type. Op-specific fields
+ * are checked by the caller.
  */
-export interface IapGetCatalogMessage {
-	type: typeof GET_CATALOG_MESSAGE_TYPE;
-	requestId: string;
-}
-
-export interface IapGetCatalogResultMessage {
-	type: typeof GET_CATALOG_RESULT_MESSAGE_TYPE;
-	requestId: string;
-	items?: CatalogItem[];
-	error?: string;
-}
-
-export function isIapGetCatalogResultMessage(
+export function isPayResultMessage(
 	value: unknown,
-): value is IapGetCatalogResultMessage {
+	type: PayResultType,
+): value is PayResultMessage {
 	if (!value || typeof value !== "object") return false;
 	const v = value as Record<string, unknown>;
-	if (v.type !== GET_CATALOG_RESULT_MESSAGE_TYPE) return false;
-	if (typeof v.requestId !== "string") return false;
-	return true;
+	return (
+		v.type === type &&
+		v.v === PROTOCOL_VERSION &&
+		typeof v.requestId === "string"
+	);
 }

@@ -55,6 +55,13 @@ and you have an ordinary embedded app.
 
 ## Note on host support
 
+> **Outdated against the live appstore.** The demo pins
+> `@elata-biosciences/app-payments@0.3.0` (protocol v1, `elata:iap:*`). The
+> appstore no longer answers v1, so embedded in the appstore every call fails
+> with `sdk_outdated`. Standalone with its built-in mock it still runs. It moves
+> to 2.x (and `createMockPaymentHost`) once `2.0.0` is on npm; until then, read
+> [the package README](../../packages/app-payments/README.md) for the current API.
+
 The demo pins `@elata-biosciences/app-payments@0.3.0`, which exports all four
 calls (`getCatalog` landed in `0.3.0`).
 

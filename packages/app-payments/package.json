@@ -1,6 +1,6 @@
 {
 	"name": "@elata-biosciences/app-payments",
-	"version": "0.3.0",
+	"version": "1.0.0",
 	"description": "In-app purchases for sandboxed apps in the Elata appstore",
 	"license": "MIT",
 	"author": "Elata",
@@ -23,9 +23,13 @@
 		".": {
 			"types": "./dist/index.d.ts",
 			"import": "./dist/index.js"
+		},
+		"./mock": {
+			"types": "./dist/mock.d.ts",
+			"import": "./dist/mock.js"
 		}
 	},
-	"files": ["dist", "README.md"],
+	"files": ["dist", "README.md", "MIGRATION.md", "CHANGELOG.md"],
 	"publishConfig": {
 		"access": "public"
 	},
@@ -35,7 +39,7 @@
 		"test:coverage": "jest --config ./jest.config.cjs --coverage --passWithNoTests",
 		"clean": "node ./scripts/clean.mjs",
 		"build": "tsc -p tsconfig.json && node ./scripts/fix-dist-import-specifiers.mjs && node ./scripts/verify-dist-esm.mjs",
-		"verify:build": "node ../../scripts/verify-package-build.mjs dist/index.js dist/index.d.ts",
+		"verify:build": "node ../../scripts/verify-package-build.mjs dist/index.js dist/index.d.ts dist/mock.js dist/mock.d.ts",
 		"verify:publish": "pnpm run verify:build",
 		"prepare:publish": "pnpm run build",
 		"prepack": "pnpm run prepare:publish && pnpm run verify:publish"
