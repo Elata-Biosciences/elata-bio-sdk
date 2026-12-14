@@ -203,9 +203,11 @@ export function createProtocolClient(
 		pending.delete(message.id);
 		if (waiting.timer !== null) clearTimeout(waiting.timer);
 		if (!message.ok) {
-			// An older host does not know `devices.*` and answers `unknown_op`.
+			// An older host does not know `devices.*` or `catalog.list` and
+			// answers `unknown_op`.
 			const code =
-				message.error.code === "unknown_op" && waiting.op.startsWith("devices.")
+				message.error.code === "unknown_op" &&
+				(waiting.op.startsWith("devices.") || waiting.op === "catalog.list")
 					? "capability_unsupported"
 					: message.error.code;
 			waiting.reject(

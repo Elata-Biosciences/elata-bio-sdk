@@ -665,16 +665,28 @@ export function parseHostMessage(frame: unknown): Validation<HostMessage> {
 		return { ok: false, issues: ["missing id"] };
 	if (frame.ok === true)
 		return { ok: true, value: frame as unknown as HostResponse };
-	if (
-		frame.ok === false &&
-		isPlainObject(frame.error) &&
-		isProtocolErrorCode(frame.error.code) &&
-		(frame.error.message === undefined ||
-			typeof frame.error.message === "string") &&
-		(frame.error.detail === undefined ||
-			nonEmptyString(frame.error.detail, MAX_ERROR_DETAIL_LENGTH))
-	)
-		return { ok: true, value: frame as unknown as HostResponse };
+	if (frame.ok === false && isPlainObject(frame.error)) {
+		// Read the error tolerantly: a request must fail with something the app
+		// can act on, never hang until its timeout because the host's error
+		// carries a code or a detail this client does not know.
+		const error: {
+			code: ProtocolErrorCode;
+			message?: string;
+			detail?: string;
+		} = {
+			code: isProtocolErrorCode(frame.error.code)
+				? frame.error.code
+				: "internal",
+		};
+		if (typeof frame.error.message === "string")
+			error.message = frame.error.message;
+		if (nonEmptyString(frame.error.detail, MAX_ERROR_DETAIL_LENGTH))
+			error.detail = frame.error.detail;
+		return {
+			ok: true,
+			value: { id: frame.id, ok: false, error } as HostResponse,
+		};
+	}
 	return { ok: false, issues: ["malformed response"] };
 }
 

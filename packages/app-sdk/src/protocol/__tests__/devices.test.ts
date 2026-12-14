@@ -224,13 +224,17 @@ describe("device events", () => {
 				error: { code: "permission_denied", detail: "prompt_timeout" },
 			}).ok,
 		).toBe(true);
+		// A detail that is not a token is dropped; the response is kept.
 		expect(
 			parseHostMessage({
 				id: "1",
 				ok: false,
 				error: { code: "permission_denied", detail: 5 },
-			}).ok,
-		).toBe(false);
+			}),
+		).toEqual({
+			ok: true,
+			value: { id: "1", ok: false, error: { code: "permission_denied" } },
+		});
 	});
 });
 
@@ -414,7 +418,7 @@ describe("the client and device events", () => {
 		expect(seen).toEqual(["devices.revoked", "devices.state"]);
 	});
 
-	it("maps unknown_op to capability_unsupported for devices.* only", async () => {
+	it("maps unknown_op to capability_unsupported for devices.* and catalog.list only", async () => {
 		const { client } = await ready((f) =>
 			f.op === "hello"
 				? { id: f.id, ok: true, result: helloResult }
@@ -424,8 +428,11 @@ describe("the client and device events", () => {
 			client.request("devices.open", { capability: "camera", metrics: [] }),
 		).rejects.toMatchObject({ code: "capability_unsupported" });
 		await expect(client.request("catalog.list", {})).rejects.toMatchObject({
-			code: "unknown_op",
+			code: "capability_unsupported",
 		});
+		await expect(
+			client.request("records.list", { collection: "journal" }),
+		).rejects.toMatchObject({ code: "unknown_op" });
 	});
 
 	it("passes the host's detail token on the error", async () => {
@@ -446,6 +453,38 @@ describe("the client and device events", () => {
 			code: "permission_denied",
 			detail: "prompt_timeout",
 		});
+	});
+
+	it("fails a request at once, as internal, when the host's error code is one this client does not know", async () => {
+		const { client } = await ready((f) =>
+			f.op === "hello"
+				? { id: f.id, ok: true, result: helloResult }
+				: {
+						id: f.id,
+						ok: false,
+						error: { code: "teapot", message: "short and stout" },
+					},
+		);
+		await expect(
+			client.request("devices.open", { capability: "camera", metrics: [] }),
+		).rejects.toMatchObject({ code: "internal", message: "short and stout" });
+	});
+
+	it("fails a request at once with the host's code when its detail is too long", async () => {
+		const { client } = await ready((f) =>
+			f.op === "hello"
+				? { id: f.id, ok: true, result: helloResult }
+				: {
+						id: f.id,
+						ok: false,
+						error: { code: "permission_denied", detail: "x".repeat(65) },
+					},
+		);
+		const error = await client
+			.request("devices.open", { capability: "camera", metrics: [] })
+			.catch((e: unknown) => e);
+		expect(error).toMatchObject({ code: "permission_denied" });
+		expect((error as ProtocolError).detail).toBeUndefined();
 	});
 
 	it("never leaves a devices.* request pending past the timeout", async () => {

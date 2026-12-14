@@ -85,7 +85,11 @@ export interface DeviceChannel {
 	/**
 	 * Device events. Events that arrived before the first listener registered
 	 * are delivered to it when it registers. A `devices.opened` event carries
-	 * its `port`; whoever receives it owns the port.
+	 * its `port`. Every listener receives the same event and the same port: the
+	 * listener for the port's capability owns it and reads it; a listener for
+	 * another capability must leave it alone unless it knows no listener for
+	 * that capability is live, in which case it closes it. When no listener is
+	 * registered at all, the fan-out closes the port itself.
 	 */
 	onEvent(listener: (event: DeviceEvent) => void): () => void;
 }

@@ -36,8 +36,8 @@ export const PROTOCOL_ERROR_CODES = Object.freeze([
 	"device_unavailable",
 	/**
 	 * This host or browser cannot give the capability to apps (`detail`:
-	 * `disabled` when an admin turned it off). For `devices.*` only; every
-	 * other op answers `not_supported`.
+	 * `disabled` when an admin turned it off). For `devices.*` and
+	 * `catalog.list` only; every other op answers `not_supported`.
 	 */
 	"capability_unsupported",
 	"internal",

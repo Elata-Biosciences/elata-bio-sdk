@@ -50,9 +50,9 @@ describe("receiveStandalonePort", () => {
 		expect(t.listening).toBe(false);
 	});
 
-	it("refuses a wildcard or empty origin", async () => {
+	it("refuses a wildcard, empty or opaque (\"null\") origin", async () => {
 		const t = fakeTarget();
-		for (const hostOrigin of ["*", ""]) {
+		for (const hostOrigin of ["*", "", "null"]) {
 			await expect(
 				receiveStandalonePort({ target: t.target, hostOrigin }),
 			).rejects.toMatchObject({ code: "invalid_message" });

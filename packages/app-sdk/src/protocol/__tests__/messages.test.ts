@@ -208,10 +208,50 @@ describe("host message parsing", () => {
 		).toBe(true);
 	});
 
-	it("rejects unknown error codes and malformed frames", () => {
-		expect(
-			parseHostMessage({ id: "1", ok: false, error: { code: "boom" } }).ok,
-		).toBe(false);
+	it("reads an error with an unknown code as internal and keeps its message", () => {
+		const parsed = parseHostMessage({
+			id: "1",
+			ok: false,
+			error: { code: "boom", message: "it broke", detail: "in_use" },
+		});
+		expect(parsed).toEqual({
+			ok: true,
+			value: {
+				id: "1",
+				ok: false,
+				error: { code: "internal", message: "it broke", detail: "in_use" },
+			},
+		});
+	});
+
+	it("drops an error detail that is too long or not a string and keeps the response", () => {
+		for (const detail of ["x".repeat(65), "", 7, {}]) {
+			expect(
+				parseHostMessage({
+					id: "1",
+					ok: false,
+					error: { code: "not_found", message: "gone", detail },
+				}),
+			).toEqual({
+				ok: true,
+				value: {
+					id: "1",
+					ok: false,
+					error: { code: "not_found", message: "gone" },
+				},
+			});
+		}
+	});
+
+	it("reads an error that carries no usable code or message as internal", () => {
+		expect(parseHostMessage({ id: "1", ok: false, error: {} })).toEqual({
+			ok: true,
+			value: { id: "1", ok: false, error: { code: "internal" } },
+		});
+	});
+
+	it("rejects malformed frames", () => {
+		expect(parseHostMessage({ id: "1", ok: false }).ok).toBe(false);
 		expect(parseHostMessage({ id: "1", ok: "yes" }).ok).toBe(false);
 		expect(parseHostMessage({ event: "sync.status", data: {} }).ok).toBe(false);
 		expect(parseHostMessage(null).ok).toBe(false);

@@ -51,12 +51,13 @@ export function receiveStandalonePort(
 	if (
 		typeof hostOrigin !== "string" ||
 		hostOrigin === "" ||
-		hostOrigin === "*"
+		hostOrigin === "*" ||
+		hostOrigin === "null"
 	) {
 		return Promise.reject(
 			new ContactlessError(
 				"invalid_message",
-				"hostOrigin must be the host's origin, never '*'",
+				"hostOrigin must be the host's origin, never '*' or 'null'",
 			),
 		);
 	}

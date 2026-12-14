@@ -45,6 +45,27 @@ function fakeChannel(answer: "prompt" | "acquiring" | Error = "prompt") {
 	};
 }
 
+/** A fake channel with several listeners, like the app-sdk fan-out. */
+function sharedChannel() {
+	const listeners = new Set<Listener>();
+	const channel = {
+		open: async () => ({ state: "prompt" }),
+		catalog: async () => ({ metrics: [], features: [] }),
+		onEvent: (fn: Listener) => {
+			listeners.add(fn);
+			return () => {
+				listeners.delete(fn);
+			};
+		},
+	};
+	return {
+		channel: channel as never,
+		emit: (event: unknown) => {
+			for (const fn of [...listeners]) fn(event);
+		},
+	};
+}
+
 /** A MessagePort stand-in: the test sends frames, the client listens. */
 function fakePort() {
 	let handler: ((e: { data: unknown }) => void) | null = null;
@@ -349,7 +370,7 @@ describe("openContactless", () => {
 		session.close();
 	});
 
-	it("does not touch a port opened for another capability", async () => {
+	it("closes a port opened for a capability no session of this channel is live for", async () => {
 		const host = fakeChannel();
 		const session = await openContactless(host.channel, {
 			capability: "camera",
@@ -357,8 +378,45 @@ describe("openContactless", () => {
 		});
 		const other = fakePort();
 		host.emit(openedEvent(other.port, { capability: "microphone" }));
-		expect(other.port.close).not.toHaveBeenCalled();
+		expect(other.port.close).toHaveBeenCalledTimes(1);
 		session.close();
+	});
+
+	it("leaves a port to the live session of its capability", async () => {
+		const host = sharedChannel();
+		const camera = await openContactless(host.channel, {
+			capability: "camera",
+			metrics: [],
+		});
+		const mic = await openContactless(host.channel, {
+			capability: "microphone",
+			metrics: [],
+		});
+		const micPort = fakePort();
+		host.emit(openedEvent(micPort.port, { capability: "microphone" }));
+		expect(micPort.port.close).not.toHaveBeenCalled();
+		expect(mic.port?.portId).toBe("p1");
+		camera.close();
+		mic.close();
+	});
+
+	it("closes a late camera port when only a microphone session is still live", async () => {
+		const host = sharedChannel();
+		const camera = await openContactless(host.channel, {
+			capability: "camera",
+			metrics: [],
+		});
+		const mic = await openContactless(host.channel, {
+			capability: "microphone",
+			metrics: [],
+		});
+		camera.close();
+		const late = fakePort();
+		host.emit(openedEvent(late.port, { capability: "camera" }));
+		expect(late.port.close).toHaveBeenCalledTimes(1);
+		expect(late.attached).toBe(false);
+		expect(mic.port).toBeNull();
+		mic.close();
 	});
 
 	it("rejects ready with disposed when closed before the port arrives, without an unhandled rejection", async () => {
