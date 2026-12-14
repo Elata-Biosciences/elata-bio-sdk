@@ -26,20 +26,43 @@ const ownManifest = JSON.parse(
 const parse = (version: string): number[] =>
 	version.split("-")[0].split(".").map(Number);
 
-function caretSatisfies(range: string, version: string): boolean {
-	if (!range.startsWith("^")) {
-		throw new Error(`Unsupported peer range ${range}; use a caret range`);
+const compare = (a: number[], b: number[]): number => {
+	for (let i = 0; i < 3; i++) {
+		const d = (a[i] ?? 0) - (b[i] ?? 0);
+		if (d !== 0) return d;
 	}
-	const [rMajor, rMinor, rPatch] = parse(range.slice(1));
-	const [major, minor, patch] = parse(version);
-	const atLeast =
-		major > rMajor ||
-		(major === rMajor &&
-			(minor > rMinor || (minor === rMinor && patch >= rPatch)));
-	if (rMajor > 0) return major === rMajor && atLeast;
-	if (rMinor > 0) return major === 0 && minor === rMinor && atLeast;
-	return major === 0 && minor === 0 && patch === rPatch;
+	return 0;
+};
+
+// Accepts the two range shapes this repo uses for peers: a caret range
+// ("^0.12.0") or a bounded range (">=0.12.0 <1.0.0").
+function rangeSatisfies(range: string, version: string): boolean {
+	const v = parse(version);
+	if (range.startsWith("^")) {
+		const [rMajor, rMinor, rPatch] = parse(range.slice(1));
+		const [major, minor, patch] = v;
+		const atLeast = compare(v, [rMajor, rMinor, rPatch]) >= 0;
+		if (rMajor > 0) return major === rMajor && atLeast;
+		if (rMinor > 0) return major === 0 && minor === rMinor && atLeast;
+		return major === 0 && minor === 0 && patch === rPatch;
+	}
+	const comparators = range.trim().split(/\s+/);
+	for (const comparator of comparators) {
+		const match = /^(>=|<)(\d+\.\d+\.\d+)$/.exec(comparator);
+		if (!match) {
+			throw new Error(
+				`Unsupported peer range ${range}; use a caret or ">=x.y.z <x.y.z" range`,
+			);
+		}
+		const cmp = compare(v, parse(match[2]));
+		if (match[1] === ">=" ? cmp < 0 : cmp >= 0) return false;
+	}
+	return true;
 }
+
+// Ranges that stop at the next major keep an out-of-range release of a
+// sibling from silently becoming a major bump of this package (see
+// .changeset/config.json), and keep consumers off an unreleased 1.0.
 
 describe("peerDependencies", () => {
 	const peers = Object.entries(ownManifest.peerDependencies ?? {}).filter(
@@ -57,7 +80,21 @@ describe("peerDependencies", () => {
 			const { version } = JSON.parse(
 				readFileSync(resolve(packagesDir, dir, "package.json"), "utf8"),
 			) as { version: string };
-			expect(caretSatisfies(range, version)).toBe(true);
+			expect(rangeSatisfies(range, version)).toBe(true);
 		},
 	);
+
+	it.each([
+		[">=0.12.0 <1.0.0", "0.12.0", true],
+		[">=0.12.0 <1.0.0", "0.15.3", true],
+		[">=0.12.0 <1.0.0", "0.11.9", false],
+		[">=0.12.0 <1.0.0", "1.0.0", false],
+		["^0.12.0", "0.13.0", false],
+	])("range %s and version %s: %s", (range, version, expected) => {
+		expect(rangeSatisfies(range, version)).toBe(expected);
+	});
+
+	it.each(peers)("%s range is bounded below the next major", (_name, range) => {
+		expect(rangeSatisfies(range, "1.0.0")).toBe(false);
+	});
 });
