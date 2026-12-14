@@ -8,6 +8,16 @@ import {
 
 const P = "elata.contactless/1";
 
+/** The part of an observation the parser looks at; the rest rides along. */
+const observation = (over: Record<string, unknown> = {}) => ({
+	schema: "elata.metric-observation/v1",
+	observationId: "o1",
+	metricId: "rppg.heart_rate",
+	metricVersion: "1",
+	value: 62,
+	...over,
+});
+
 const live = {
 	proto: P,
 	type: "live",
@@ -126,7 +136,7 @@ describe("parseContactlessMessage", () => {
 				shape: [1],
 				data: [0],
 			},
-			reading: { proto: P, type: "reading", seq: 1, tMs: 0, observation: {} },
+			reading: { proto: P, type: "reading", seq: 1, tMs: 0, observation: observation() },
 		};
 		for (const msg of Object.values(base)) {
 			expect(parseContactlessMessage(msg)).not.toBeNull();
@@ -279,26 +289,51 @@ describe("parseContactlessMessage", () => {
 		expect(out).toMatchObject({ data: [1, 2], shape: [2] });
 	});
 
-	it("reads a reading and keeps the observation untyped", () => {
-		const r = { proto: P, type: "reading", seq: 9, tMs: 30000, observation: { anything: [1] } };
+	it("reads a reading and hands over its observation", () => {
+		const r = { proto: P, type: "reading", seq: 9, tMs: 30000, observation: observation() };
 		expect(parseContactlessMessage(r)).toEqual(r);
 		expect(parseContactlessMessage({ proto: P, type: "reading", seq: 9, tMs: 0 })).toBeNull();
+	});
+
+	it("reads a withheld observation, whose value is null", () => {
+		const r = {
+			proto: P,
+			type: "reading",
+			seq: 2,
+			tMs: 10,
+			observation: observation({ value: null, exclusionReason: "low_quality" }),
+		};
+		expect(parseContactlessMessage(r)).toEqual(r);
+	});
+
+	it.each([
+		["another schema", { schema: "elata.other/v1" }],
+		["a missing metric id", { metricId: undefined }],
+		["an empty observation id", { observationId: "" }],
+		["a missing metric version", { metricVersion: undefined }],
+		["a string value", { value: "62" }],
+		["a missing value", { value: undefined }],
+		["a non-finite value", { value: Number.NaN }],
+	])("drops a reading with %s", (_label, over) => {
+		const bad = { ...observation(), ...over };
+		expect(
+			parseContactlessMessage({ proto: P, type: "reading", seq: 1, tMs: 0, observation: bad }),
+		).toBeNull();
+		for (const observation of ["x", {}, null, []]) {
+			expect(
+				parseContactlessMessage({ proto: P, type: "reading", seq: 1, tMs: 0, observation }),
+			).toBeNull();
+		}
 	});
 
 	it("reads only plain data as a reading observation", () => {
 		const base = { proto: P, type: "reading", seq: 1, tMs: 0 };
 		const ok = [
-			{},
-			[],
-			"x",
-			3,
-			true,
-			null,
-			{ a: [1, "b", null, { c: false }] },
-			Object.assign(Object.create(null), { a: 1 }),
+			observation({ extra: { a: [1, "b", null, { c: false }] } }),
+			Object.assign(Object.create(null), observation()),
 		];
-		for (const observation of ok) {
-			expect(parseContactlessMessage({ ...base, observation })).not.toBeNull();
+		for (const o of ok) {
+			expect(parseContactlessMessage({ ...base, observation: o })).not.toBeNull();
 		}
 		class Boxed {
 			x = 1;
@@ -310,20 +345,25 @@ describe("parseContactlessMessage", () => {
 		const bad = [
 			Number.NaN,
 			Number.POSITIVE_INFINITY,
-			undefined,
 			() => 1,
 			Symbol("s"),
 			BigInt(1),
 			new Boxed(),
 			new Date(0),
 			new Map(),
-			{ when: new Date(0) },
+			new Uint8Array(4),
+			new ArrayBuffer(8),
 			deep,
 			cyclic,
 		];
-		for (const observation of bad) {
-			expect(parseContactlessMessage({ ...base, observation })).toBeNull();
+		for (const x of bad) {
+			expect(
+				parseContactlessMessage({ ...base, observation: observation({ extra: x }) }),
+			).toBeNull();
 		}
+		expect(
+			parseContactlessMessage({ ...base, observation: observation({ raw: new Float32Array(3) }) }),
+		).toBeNull();
 	});
 
 	it("ignores unknown message types, other protocols and non-objects", () => {

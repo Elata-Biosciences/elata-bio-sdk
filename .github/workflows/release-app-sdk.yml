@@ -1,0 +1,76 @@
+# Publishes @elata-biosciences/app-sdk from CI with npm trusted publishing and provenance.
+#
+# Manual only. Inert until a maintainer (1) configures this repository and workflow as a trusted publisher for the
+# package on npmjs.com, and (2) removes `"private": true` from packages/app-sdk/package.json. It refuses to publish
+# a private package, a version without a prerelease part to `next`, or one with a prerelease part to `latest`.
+# The default is a dry run.
+name: Release app-sdk
+
+on:
+  workflow_dispatch:
+    inputs:
+      dist-tag:
+        description: npm dist-tag
+        type: choice
+        options: [next, latest]
+        default: next
+      dry-run:
+        description: Pack and check only; publish nothing
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  release:
+    # Only from main, and only after a maintainer approves the `npm-release` environment.
+    if: github.ref == 'refs/heads/main'
+    environment: npm-release
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/app-sdk
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+
+      # Trusted publishing (OIDC) needs npm 11.5.1 or later.
+      - run: npm install -g npm@11
+
+      - run: pnpm install --frozen-lockfile
+        working-directory: .
+
+      - name: Check the package can be released with this tag
+        env:
+          TAG: ${{ inputs.dist-tag }}
+        run: |
+          node -e '
+            const p = require("./package.json");
+            const tag = process.env.TAG;
+            const pre = /-/.test(p.version);
+            if (p.private) throw new Error("packages/app-sdk is private: remove \"private\" to release it");
+            if (tag === "next" && !pre) throw new Error(`next needs a prerelease version, not ${p.version}`);
+            if (tag === "latest" && pre) throw new Error(`latest needs a stable version, not ${p.version}`);
+            console.log(`releasing ${p.name}@${p.version} as ${tag}`);
+          '
+
+      - run: pnpm run lint
+      - run: pnpm run test
+      - run: pnpm run build
+
+      - name: Pack (dry run)
+        if: ${{ inputs.dry-run }}
+        run: npm publish --dry-run --access public --tag "${{ inputs.dist-tag }}"
+
+      - name: Publish with provenance
+        if: ${{ !inputs.dry-run }}
+        run: npm publish --provenance --access public --tag "${{ inputs.dist-tag }}"

@@ -1,3 +1,5 @@
+import type { MetricObservationV1 } from "@elata-biosciences/app-sdk/protocol";
+
 /**
  * Wire protocol of the host-owned contactless ports (`elata.contactless/1`).
  *
@@ -21,6 +23,20 @@
  */
 
 export const CONTACTLESS_PROTOCOL = "elata.contactless/1" as const;
+
+/**
+ * The committed observation a `reading` carries. The type comes from
+ * `@elata-biosciences/app-sdk/protocol`, and only the type: this package
+ * imports no code from it.
+ */
+export type ContactlessObservation = MetricObservationV1;
+
+/**
+ * `type` of the message that hands a port to a frame outside the Elata host
+ * (see `receiveStandalonePort`). Inside the Elata host the port arrives with
+ * the `devices.opened` event and no such message is sent.
+ */
+export const STANDALONE_PORT_MESSAGE = "elata.contactless:port" as const;
 
 /**
  * Message types of the camera port. These are all the types in the protocol.
@@ -198,8 +214,12 @@ export interface ReadingMessage {
 	type: "reading";
 	seq: number;
 	tMs: number;
-	/** The committed observation, written by the host. Typed once app-sdk is available. */
-	observation: unknown;
+	/**
+	 * The committed observation, written by the host. The parser checks its
+	 * schema, ids and value shape; `validateMetricObservation` from app-sdk is
+	 * the full check, and an app that stores the value should run it.
+	 */
+	observation: ContactlessObservation;
 	evidence?: Evidence;
 }
 

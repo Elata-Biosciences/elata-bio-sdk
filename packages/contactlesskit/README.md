@@ -73,22 +73,90 @@ never an error. On the microphone port `features` carries only the kinds in
 
 ## Usage
 
-```ts
-import { subscribeContactlessPort } from "@elata-biosciences/contactlesskit";
+Inside the Elata host, open a port through the app SDK's device channel
+(`app.devices`, from `@elata-biosciences/app-sdk`):
 
-const stop = subscribeContactlessPort(port, "camera", {
-	live: (m) => render(m.heartRate, m.quality),
-	beat: (m) => pulse(m.ibiMs),
-	metric: (m) => show(m.metricId, m.value),
+```ts
+import { connect } from "@elata-biosciences/app-sdk";
+import {
+	groupCatalog,
+	loadCatalog,
+	openContactless,
+} from "@elata-biosciences/contactlesskit";
+
+const app = await connect({ manifest });
+const catalog = await loadCatalog(app.devices, { capability: "camera" });
+
+const camera = await openContactless(app.devices, {
+	capability: "camera",
+	// Whole grant groups from the catalog, so no metric is named here and a metric
+	// the host adds to a group needs no change in the app. `metrics: [...]` names
+	// single catalog ids instead (or as well).
+	groups: groupCatalog(catalog)
+		.filter((g) => g.capability === "camera")
+		.map((g) => g.group),
+	// features: ["face.blendshapes"], // a live feature stream, asked apart
+	// intent: "monitor", durationS: 600,
 });
+camera.on("live", (m) => render(m.heartRate, m.quality));
+camera.on("beat", (m) => pulse(m.ibiMs));
+camera.onDeviceState((s) => showHostState(s.state, s.code, s.detail));
+await camera.ready; // rejects if the person denies or the device is unavailable
 // later
-stop();
+camera.close();
 ```
 
-`reading` carries the committed observation as `unknown` until the app SDK
-types are available.
+- `openContactless` calls `devices.open`, which answers at once and never waits
+  for the person. The port arrives later with the `devices.opened` event; handlers
+  registered with `on` start receiving then. `ready` resolves with the port's
+  info (`portId`, `t0EpochMs`, `tzOffsetMinutes`) or rejects with a
+  `ContactlessError` carrying the host's `code` and `detail`.
+- A refusal of the request itself (`scope_denied`, `permission_revoked`,
+  `capability_unsupported`) rejects `openContactless` with the host's error.
+- If the host opens the capability again, the new port replaces the old one.
+- `session.observedAt(tMs, windowMs)` turns a message's time into the
+  `observedAt` an observation needs. It is `null` when the host did not send the
+  port's clock fields.
+- The groups an app may ask for are the ones its manifest `sensors` entry
+  declares (see app-sdk); the host answers `scope_denied` for any other group,
+  feature or metric. `groupCatalog` sorts a loaded catalog into its groups.
+- `loadCatalog` reads every catalog page. It rejects a page that is not a
+  catalog page and a cursor the host repeats.
+- `reading.observation` is typed as app-sdk's `MetricObservationV1` (type only;
+  this package imports no app-sdk code). The parser checks the schema, the ids
+  and that `value` is a number or `null`. Run app-sdk's
+  `validateMetricObservation` before you store one.
+
+If you already hold a port, `subscribeContactlessPort(port, capability,
+handlers)` is the lower-level call `openContactless` uses.
+
+### Outside the Elata host
+
+An app in a frame served by a page that runs the standalone host waits for the
+port with `receiveStandalonePort({ target, hostOrigin })`. `hostOrigin` is
+required, and a message from any other origin is ignored.
+
+### Host side (`@elata-biosciences/contactlesskit/host`)
+
+For the page that owns the sensors. The engine and camera stay in the host;
+this entry holds only the plain-data side.
+
+- `messagesFromEngineWindow(window)` turns one rPPG engine window (rate,
+  RMSSD in ms, quality, confidence, warm-up, new inter-beat intervals) into a
+  `live` message and one `beat` per plausible interval. `engineWindowFromMetrics`
+  reads the engine's `Metrics`. Heart rate and HRV go out as `live` and `beat`,
+  never as `metric`. `readingTier` is the engine tier as a decimal string
+  (`"none"` without one), a provisional vocabulary.
+- `createPortSender({ sink, capability, clock })` stamps `proto`, `seq` and
+  `tMs`, checks each message against the protocol and posts it; a message that
+  fails the check is not posted, and fields the protocol does not name are
+  dropped.
+- `handPortToFrame(frame, port, { targetOrigin })` posts the port to an app
+  frame. `targetOrigin` is required; `"*"` and anything that is not an origin
+  throw.
 
 ## Not here yet
 
-Opening a device session (`devices.open`) and requesting the catalog need the
-app SDK transport and are added with it.
+- The Elata host side of `devices.open` (grants, the capture sheet).
+- The rPPG engine, camera capture and pulse guide move into the host; this
+  package only carries what they produce.

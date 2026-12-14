@@ -177,3 +177,53 @@ export function clampCatalogLimit(limit: number | undefined): number {
 	if (limit === undefined || !Number.isFinite(limit)) return MAX_CATALOG_LIMIT;
 	return Math.min(MAX_CATALOG_LIMIT, Math.max(1, Math.floor(limit)));
 }
+
+/** One grant group and what the catalog puts in it. */
+export interface CatalogGroup {
+	group: string;
+	/** The sensor whose port carries the group's metrics, when they agree. */
+	capability?: CatalogCapability;
+	metrics: CatalogMetric[];
+	features: CatalogFeature[];
+}
+
+/**
+ * Sort a catalog's entries into their grant groups, in the order each group
+ * first appears. An app builds its permission request from this (every group
+ * of a capability, for example) without naming a single metric, so a metric
+ * the host adds to a group needs no change in the app.
+ */
+export function groupCatalog(entries: {
+	metrics: readonly CatalogMetric[];
+	features?: readonly CatalogFeature[];
+}): CatalogGroup[] {
+	const groups = new Map<
+		string,
+		{
+			capabilities: Set<string>;
+			metrics: CatalogMetric[];
+			features: CatalogFeature[];
+		}
+	>();
+	const slot = (group: string, capability: CatalogCapability) => {
+		let g = groups.get(group);
+		if (!g) {
+			g = { capabilities: new Set(), metrics: [], features: [] };
+			groups.set(group, g);
+		}
+		g.capabilities.add(capability);
+		return g;
+	};
+	for (const m of entries.metrics) slot(m.group, m.capability).metrics.push(m);
+	for (const f of entries.features ?? [])
+		slot(f.group, f.capability).features.push(f);
+	return [...groups].map(([group, g]) => {
+		const out: CatalogGroup = {
+			group,
+			metrics: g.metrics,
+			features: g.features,
+		};
+		if (g.capabilities.size === 1) out.capability = [...g.capabilities][0];
+		return out;
+	});
+}
