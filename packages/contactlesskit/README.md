@@ -51,8 +51,11 @@ never an error. On the microphone port `features` carries only the kinds in
 - **Evidence.** Every `metric` carries `evidence` (`status`, `claimLevel`), and
   `features` and `reading` messages may. The host sets it. Treat values you do
   not know as "not validated".
-- **No id list.** Metric ids, labels and feature kinds come from the catalog at
-  runtime. This package holds none of them.
+- **Typed ids, run-time grants.** The metric ids, groups and feature kinds an
+  app may ask for are typed from the host's catalog (see "Typed metrics").
+  What the host actually serves to an app is still read at run time from
+  `catalog.list`, and a metric newer than this package still arrives on
+  `on("metric", ...)`.
 
 ## Wire format
 
@@ -71,6 +74,124 @@ never an error. On the microphone port `features` carries only the kinds in
   means dimensionless. A feature's `labels` are `{axis, names}[]`, one entry
   per axis that is a list of names.
 
+## Typed metrics
+
+The package carries a table generated from the metric catalog the Elata host
+serves (`src/generated-metrics.ts`): every metric, grant group and feature kind
+the host may serve to an app, with its sensor, unit, version, range (when one
+is defined), code labels and whether production serves it today. It holds
+427 metrics in 11 groups; 181 are served by default.
+
+Only entries the host may serve to apps are in the table. Metrics the host
+keeps to itself, never serves, or does not serve yet are not, so they are not
+part of the types and cannot be asked for through them:
+
+```ts
+openContactless(app.devices, { capability: "camera", groups: ["camera.heart"] }); // ok
+openContactless(app.devices, { capability: "camera", metrics: ["rppg.pulse_rate_bpm"] }); // ok
+openContactless(app.devices, { capability: "camera", groups: ["microphone.voice"] }); // type error: wrong port
+openContactless(app.devices, { capability: "camera", metrics: [someString] }); // type error: not a known id
+```
+
+Types: `ContactlessMetricId`, `ContactlessGroup`, `ContactlessFeatureKind`,
+`GroupsOf<"camera">`, `MetricIdsOf<"camera.heart">`, `MetricIdsFor<"microphone">`,
+`MetricInfo<Id>` and `MetricReading<Id>`. Helpers: `metricInfo(id)`,
+`metricIdsOf(group)`, `contactlessGroups(capability?)`, `capabilityOf(group)`,
+and the `isContactless...` guards for strings read at run time.
+
+`servedByDefault: false` means the metric is defined but production does not
+serve it yet. The mock host serves it either way, so an app can be built
+against it; at run time `discoverReadings` tells the app what it really gets.
+
+### Groups and what needs a grant
+
+Every group needs three things: the sensor's scope in the manifest
+(`camera.read` or `microphone.read`), a manifest `sensors` entry for that
+sensor that lists the group with a `purpose`, and the person's grant when the
+app opens the port. The host asks the person once per group. A group the
+manifest does not declare is refused with `scope_denied`.
+
+| Group | Sensor | What it holds | Metrics | Served today | Example |
+| --- | --- | --- | --- | --- | --- |
+| `camera.body` | camera | posture and movement, sit-to-stand | 35 | 5 | [camera-body.ts](examples/camera-body.ts) |
+| `camera.expression` | camera | apparent facial expression and its intensity | 117 | 5 | [camera-expression.ts](examples/camera-expression.ts) |
+| `camera.face_behaviour` | camera | head nods and shakes, blinks, eye opening, gaze | 41 | 0 | [camera-face-behaviour.ts](examples/camera-face-behaviour.ts) |
+| `camera.heart` | camera | pulse, pulse-rate variability, breathing rate | 51 | 41 | [camera-heart.ts](examples/camera-heart.ts) |
+| `camera.quality` | camera | frame rate, timing, light and framing of the capture | 46 | 32 | [camera-quality.ts](examples/camera-quality.ts) |
+| `camera.scene` | camera | objects in view (not people) | 26 | 0 | [camera-scene.ts](examples/camera-scene.ts) |
+| `microphone.quality` | microphone | clipping, noise floor, recording quality | 14 | 14 | [microphone-quality.ts](examples/microphone-quality.ts) |
+| `microphone.sounds` | microphone | sound events: cough, breathing, top classes | 20 | 20 | [microphone-sounds.ts](examples/microphone-sounds.ts) |
+| `microphone.speech_timing` | microphone | speaking time, pauses, utterance lengths | 15 | 15 | [microphone-speech-timing.ts](examples/microphone-speech-timing.ts) |
+| `microphone.vocal_mood` | microphone | apparent vocal mood | 13 | 2 | [microphone-vocal-mood.ts](examples/microphone-vocal-mood.ts) |
+| `microphone.voice` | microphone | pitch, loudness, voice quality | 49 | 47 | [microphone-voice.ts](examples/microphone-voice.ts) |
+
+Each example is a minimal app for one group: its manifest `sensors` entry and
+a `start(app, show)` that opens the port and shows values. Every example
+compiles against these types and runs on the mock host in the package tests.
+
+### Typed subscriptions
+
+```ts
+const camera = await openContactless(app.devices, {
+	capability: "camera",
+	groups: ["camera.heart", "camera.body"],
+});
+camera.onMetric("rppg.pulse_rate_bpm", (r) => {
+	// r.metricId is "rppg.pulse_rate_bpm", r.group is "camera.heart"
+	if (r.value !== null) render(r.value, r.unit, r.quality, r.confidence);
+});
+camera.onGroup("camera.body", (r) => {
+	// every metric of the group; a code metric carries its name in r.label
+	log(r.metricId, r.label ?? r.value);
+});
+```
+
+A `MetricReading` is `{metricId, metricVersion, group, unit, value, label?,
+range?, quality, coverage, confidence?, windowMs, tMs, seq, channel?,
+exclusionReason?, evidence}`. It is built on the client from a `metric`
+message and the table; nothing changes on the wire. `value` is never clamped to
+`range`. `onMetric` and `onGroup` throw `invalid_argument` for an id or group
+the session did not ask for, and values arrive only for what the person
+granted.
+
+### Test without a camera or microphone
+
+`@elata-biosciences/contactlesskit/mock` drives app-sdk's dev host with made-up
+values for every group:
+
+```ts
+import { connectDev } from "@elata-biosciences/app-sdk/dev";
+import { mockContactless, mockSensors } from "@elata-biosciences/contactlesskit/mock";
+
+const mock = mockContactless(); // { productionOnly: true } serves only what production serves
+const app = await connectDev({
+	manifest: { ...manifest, sensors: mockSensors(["camera.heart"]) },
+	enableReserved: ["camera.read", "microphone.read"],
+	devices: mock.devices,
+});
+// open ports and subscribe exactly as on the platform
+```
+
+The mock serves the table as the catalog, grants what the manifest declares,
+and on every open port sends one `metric` per granted metric each
+`intervalMs` (default 1000), plus `live` and `beat` when `camera.heart` is
+granted. Values move slowly inside each metric's range and mean nothing about
+a person. In tests pass `autoplay: false` and call `mock.tick()`; `values`
+fixes a metric's value; `mock.stop()` ends every port.
+
+### Refreshing the table (maintainers)
+
+The table is generated, never edited. From a checkout of the host:
+
+```sh
+node packages/contactlesskit/scripts/generate-metrics.mjs \
+  --catalog <host checkout>/src/lib/contactless-host/catalog.generated.ts \
+  [--ranges ranges.json] [--check]
+```
+
+It keeps only entries for apps and only the fields listed above. `--check`
+fails when the committed table is stale.
+
 ## Usage
 
 Inside the Elata host, open a port through the app SDK's device channel
@@ -79,22 +200,20 @@ Inside the Elata host, open a port through the app SDK's device channel
 ```ts
 import { connect } from "@elata-biosciences/app-sdk";
 import {
-	groupCatalog,
-	loadCatalog,
+	discoverReadings,
 	openContactless,
 } from "@elata-biosciences/contactlesskit";
 
 const app = await connect({ manifest });
-const catalog = await loadCatalog(app.devices, { capability: "camera" });
+
+const readings = await discoverReadings(app.catalog);
 
 const camera = await openContactless(app.devices, {
 	capability: "camera",
-	// Whole grant groups from the catalog, so no metric is named here and a metric
-	// the host adds to a group needs no change in the app. `metrics: [...]` names
-	// single catalog ids instead (or as well).
-	groups: groupCatalog(catalog)
-		.filter((g) => g.capability === "camera")
-		.map((g) => g.group),
+	// Whole grant groups, so a metric the host adds to a group needs no change
+	// in the app. `grantableGroups` keeps the served groups this package types;
+	// `metrics: [...]` names single ids instead (or as well).
+	groups: readings.grantableGroups("camera"),
 	// features: ["face.blendshapes"], // a live feature stream, asked apart
 	// intent: "monitor", durationS: 600,
 });
@@ -120,7 +239,9 @@ camera.close();
 - The groups an app may ask for are the ones its manifest `sensors` entry
   declares (see app-sdk); the host answers `scope_denied` for any other group,
   feature or metric. `groupCatalog` sorts a loaded catalog into its groups.
-- `discoverReadings(app.catalog)` loads the catalog the host serves this app (already filtered by its grant) and returns a lookup: `has(id)`, `metric(id)`, `capabilities()`, `metricIds(capability)`, `groupNames(capability)`. `app.catalog.list()` in app-sdk is the one-page call underneath; `loadCatalog` also still takes `app.devices`.
+  `groups` and `metrics` are typed, so pass the ids of the table, or narrow
+  catalog strings with `isContactlessGroup` and `isContactlessMetricId` first.
+- `discoverReadings(app.catalog)` loads the catalog the host serves this app (already filtered by its grant) and returns a lookup: `has(id)`, `metric(id)`, `capabilities()`, `metricIds(capability)`, `groupNames(capability)`, and the typed `grantableGroups(capability)` and `grantableMetrics(capability)`, which keep only what this package's types know. `app.catalog.list()` in app-sdk is the one-page call underneath; `loadCatalog` also still takes `app.devices`.
 - `loadCatalog` reads every catalog page. It rejects a page that is not a
   catalog page and a cursor the host repeats.
 - `reading.observation` is typed as app-sdk's `MetricObservationV1` (type only;
@@ -171,6 +292,9 @@ this entry holds only the plain-data side.
 
 ## Not here yet
 
+- `range` in the host's `catalog.list` entries. The table's ranges come from
+  the host's metric definitions today; once the host serves `range`, the
+  generator reads it from the catalog.
 - The Elata host side of `devices.open` (grants, the capture sheet).
 - The rPPG engine, camera capture and pulse guide move into the host; this
   package only carries what they produce.
