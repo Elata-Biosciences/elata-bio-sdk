@@ -56,6 +56,8 @@ export type {
 	OpenContactlessOptions,
 	PortInfo,
 } from "./device";
+export { discoverReadings } from "./readings";
+export type { DiscoverReadingsOptions, Readings } from "./readings";
 export { receiveStandalonePort } from "./standalone";
 export type {
 	HandoffEvent,
