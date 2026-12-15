@@ -120,6 +120,7 @@ camera.close();
 - The groups an app may ask for are the ones its manifest `sensors` entry
   declares (see app-sdk); the host answers `scope_denied` for any other group,
   feature or metric. `groupCatalog` sorts a loaded catalog into its groups.
+- `discoverReadings(app.catalog)` loads the catalog the host serves this app (already filtered by its grant) and returns a lookup: `has(id)`, `metric(id)`, `capabilities()`, `metricIds(capability)`, `groupNames(capability)`. `app.catalog.list()` in app-sdk is the one-page call underneath; `loadCatalog` also still takes `app.devices`.
 - `loadCatalog` reads every catalog page. It rejects a page that is not a
   catalog page and a cursor the host repeats.
 - `reading.observation` is typed as app-sdk's `MetricObservationV1` (type only;
