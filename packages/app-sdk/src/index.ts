@@ -97,6 +97,18 @@ export interface DeviceChannel {
 	onEvent(listener: (event: DeviceEvent) => EventClaim): () => void;
 }
 
+/**
+ * What the host serves of its metric catalog to this app: only the entries in
+ * the groups the app's manifest asked for, and never a host-only group. The
+ * host filters; an app learns here which readings it may ask `devices.open`
+ * for. Outside the platform (`mode: "standalone"`) `list` rejects with
+ * `capability_unsupported`.
+ */
+export interface CatalogChannel {
+	/** One page of the catalog; pass `nextCursor` back as `cursor` for the next. */
+	list(params?: CatalogListParams): Promise<CatalogListResultV1>;
+}
+
 export const SDK_VERSION = "0.0.0";
 
 export interface ConnectOptions {
@@ -140,6 +152,8 @@ export interface ElataApp {
 	};
 	/** Sensors and the catalog; see {@link DeviceChannel}. */
 	readonly devices: DeviceChannel;
+	/** The readings this app may ask for; see {@link CatalogChannel}. */
+	readonly catalog: CatalogChannel;
 	readonly observations: {
 		/** The metrics this app may report. */
 		readonly declared: readonly ReportDeclarationV1[];
@@ -245,6 +259,9 @@ export async function platformApp(client: ProtocolClient): Promise<ElataApp> {
 			catalog: (params = {}) => client.request("catalog.list", params),
 			onEvent: (listener) => deviceEvents.subscribe(listener),
 		},
+		catalog: {
+			list: (params = {}) => client.request("catalog.list", params),
+		},
 		observations: {
 			declared,
 			report: (values) =>
@@ -294,6 +311,15 @@ function standaloneApp(
 					),
 				),
 			onEvent: () => () => undefined,
+		},
+		catalog: {
+			list: () =>
+				Promise.reject(
+					new ProtocolError(
+						"capability_unsupported",
+						"no host: the catalog is only available inside the platform",
+					),
+				),
 		},
 		observations: {
 			declared: manifest?.reports ?? [],
