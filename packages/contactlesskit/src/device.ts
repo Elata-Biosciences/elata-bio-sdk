@@ -18,6 +18,17 @@ import {
 	type PortInfo,
 } from "./core/session";
 import { ContactlessError } from "./errors";
+import {
+	type ContactlessGroup,
+	type ContactlessMetricId,
+	type FeatureKindsFor,
+	type GroupsOf,
+	type MetricIdsFor,
+	type MetricIdsOf,
+	type MetricReading,
+	metricInfo,
+	toMetricReading,
+} from "./metrics";
 import { parseContactlessMessage } from "./parse";
 import {
 	CONTACTLESS_PROTOCOL,
@@ -36,18 +47,19 @@ export type { DeviceStateInfo, ObservedAt, PortInfo } from "./core/session";
 export interface OpenContactlessOptions<C extends PortCapability> {
 	capability: C;
 	/**
-	 * Catalog metric ids the app wants; the person grants them one by one.
-	 * Give this, `groups`, or both.
+	 * Metric ids the app wants; the person grants them one by one. Give this,
+	 * `groups`, or both. Only ids the host may serve to apps, on this sensor's
+	 * port, type-check: an id the host keeps to itself cannot be named.
 	 */
-	metrics?: readonly string[];
+	metrics?: readonly MetricIdsFor<C>[];
 	/**
-	 * Catalog grant groups the app wants whole. The groups are the ones its
-	 * manifest `sensors` entry declares; each group's metrics come from the
-	 * catalog, so no metric list is needed.
+	 * Grant groups the app wants whole. The groups are the ones its manifest
+	 * `sensors` entry declares; each group's metrics come from the catalog, so
+	 * no metric list is needed. Only this sensor's groups type-check.
 	 */
-	groups?: readonly string[];
-	/** Catalog feature kinds the app wants as a live stream, asked apart from readings. */
-	features?: readonly string[];
+	groups?: readonly GroupsOf<C>[];
+	/** Feature kinds the app wants as a live stream, asked apart from readings. */
+	features?: readonly FeatureKindsFor<C>[];
 	/** What the app is doing, for the host's capture indicator (`spot` or `monitor`). */
 	intent?: string;
 	/** How long the app expects to run, in seconds. */
@@ -72,6 +84,26 @@ export interface ContactlessSession<C extends PortCapability> {
 	on<K extends PortMessageType<C>>(
 		type: K,
 		handler: (message: Extract<ContactlessMessage, { type: K }>) => void,
+	): () => void;
+	/**
+	 * Handle one metric's values, typed by its id and joined with its catalog
+	 * entry (unit, range, code label). The id must be one this session asked
+	 * for, by itself or through its group; otherwise this throws
+	 * `invalid_argument`. Values arrive only once the person granted it.
+	 */
+	onMetric<Id extends MetricIdsFor<C>>(
+		id: Id,
+		handler: (reading: MetricReading<Id>) => void,
+	): () => void;
+	/**
+	 * Handle every value of one grant group. The group must be one this
+	 * session asked for, or hold a metric it asked for; otherwise this throws
+	 * `invalid_argument`. A metric newer than this kit still arrives on
+	 * `on("metric", ...)`, never here.
+	 */
+	onGroup<G extends GroupsOf<C>>(
+		group: G,
+		handler: (reading: MetricReading<MetricIdsOf<G>>) => void,
 	): () => void;
 	/** Every device state the host reports for this capability. */
 	onDeviceState(listener: (state: DeviceStateInfo) => void): () => void;
@@ -118,7 +150,50 @@ export async function openContactless<C extends PortCapability>(
 		error: (code, message, detail) =>
 			new ContactlessError(code, message, detail),
 	});
-	return session as unknown as ContactlessSession<C>;
+	const askedMetrics = new Set<string>(options.metrics ?? []);
+	const askedGroups = new Set<string>(options.groups ?? []);
+	const groupOf = (id: string) => metricInfo(id)?.group as string | undefined;
+	const onReadings = (
+		keep: (reading: MetricReading) => boolean,
+		handler: (reading: MetricReading) => void,
+	) =>
+		session.on("metric", (message) => {
+			if (message.type !== "metric") return;
+			const reading = toMetricReading(message);
+			if (reading && keep(reading)) handler(reading);
+		});
+	const typed = Object.assign(session, {
+		onMetric(id: ContactlessMetricId, handler: (r: MetricReading) => void) {
+			const group = groupOf(id);
+			if (
+				group === undefined ||
+				(!askedMetrics.has(id) && !askedGroups.has(group))
+			) {
+				throw new ContactlessError(
+					"invalid_argument",
+					`${String(id)} was not asked for on this ${capability} session`,
+				);
+			}
+			return onReadings((r) => r.metricId === id, handler);
+		},
+		onGroup(group: ContactlessGroup, handler: (r: MetricReading) => void) {
+			const asked =
+				askedGroups.has(group) ||
+				[...askedMetrics].some((id) => groupOf(id) === group);
+			if (!asked) {
+				throw new ContactlessError(
+					"invalid_argument",
+					`${String(group)} was not asked for on this ${capability} session`,
+				);
+			}
+			const whole = askedGroups.has(group);
+			return onReadings(
+				(r) => r.group === group && (whole || askedMetrics.has(r.metricId)),
+				handler,
+			);
+		},
+	});
+	return typed as unknown as ContactlessSession<C>;
 }
 
 export interface LoadCatalogOptions {
