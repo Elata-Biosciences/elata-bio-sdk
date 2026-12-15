@@ -1,4 +1,5 @@
 import type {
+	CatalogChannel,
 	DeviceChannel,
 	DevicesOpenParams,
 } from "@elata-biosciences/app-sdk";
@@ -141,9 +142,11 @@ export interface LoadedCatalog {
  * a broken host cannot hold the app in a loop.
  */
 export async function loadCatalog(
-	channel: DeviceChannel,
+	source: DeviceChannel | CatalogChannel,
 	options: LoadCatalogOptions = {},
 ): Promise<LoadedCatalog> {
+	const fetchPage: CatalogChannel["list"] =
+		"list" in source ? (p) => source.list(p) : (p) => source.catalog(p);
 	const limit = clampCatalogLimit(options.pageSize ?? MAX_CATALOG_LIMIT);
 	const maxPages = options.maxPages ?? 100;
 	const metrics: CatalogMetric[] = [];
@@ -151,7 +154,7 @@ export async function loadCatalog(
 	const seen = new Set<string>();
 	let cursor: string | undefined;
 	for (let page = 0; page < maxPages; page++) {
-		const raw = await channel.catalog(
+		const raw = await fetchPage(
 			cursor === undefined ? { limit } : { limit, cursor },
 		);
 		const parsed = parseCatalogPage(raw);
