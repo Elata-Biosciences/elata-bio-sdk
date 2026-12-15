@@ -31,6 +31,10 @@
 		"./core": {
 			"types": "./dist/core/index.d.ts",
 			"import": "./dist/core/index.js"
+		},
+		"./mock": {
+			"types": "./dist/mock/index.d.ts",
+			"import": "./dist/mock/index.js"
 		}
 	},
 	"files": ["dist", "README.md"],
@@ -39,6 +43,7 @@
 	},
 	"scripts": {
 		"lint": "pnpm exec biome lint src jest.config.cjs",
+		"generate:metrics": "node ./scripts/generate-metrics.mjs",
 		"test": "jest --config ./jest.config.cjs --passWithNoTests",
 		"test:coverage": "jest --config ./jest.config.cjs --coverage --passWithNoTests",
 		"clean": "node ./scripts/clean.mjs",

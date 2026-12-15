@@ -56,6 +56,29 @@ export type {
 	OpenContactlessOptions,
 	PortInfo,
 } from "./device";
+export {
+	METRIC_TABLE_DIGEST,
+	capabilityOf,
+	contactlessGroups,
+	isContactlessFeatureKind,
+	isContactlessGroup,
+	isContactlessMetricId,
+	metricIdsOf,
+	metricInfo,
+	toMetricReading,
+} from "./metrics";
+export type {
+	ContactlessFeatureKind,
+	ContactlessGroup,
+	ContactlessMetricId,
+	FeatureKindsFor,
+	GroupOf,
+	GroupsOf,
+	MetricIdsFor,
+	MetricIdsOf,
+	MetricInfo,
+	MetricReading,
+} from "./metrics";
 export { discoverReadings } from "./readings";
 export type { DiscoverReadingsOptions, Readings } from "./readings";
 export { receiveStandalonePort } from "./standalone";

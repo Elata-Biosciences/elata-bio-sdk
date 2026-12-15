@@ -6,6 +6,14 @@ import {
 	type CatalogMetric,
 } from "./catalog";
 import { loadCatalog, type LoadCatalogOptions } from "./device";
+import {
+	type GroupsOf,
+	type MetricIdsFor,
+	capabilityOf,
+	isContactlessGroup,
+	metricInfo,
+} from "./metrics";
+import type { PortCapability } from "./protocol";
 
 /** The readings the host lets this app ask for, ready to look up. */
 export interface Readings {
@@ -25,6 +33,14 @@ export interface Readings {
 	metricIds(capability: CatalogCapability): string[];
 	/** The grant group names a sensor's port carries. */
 	groupNames(capability: CatalogCapability): string[];
+	/**
+	 * The served groups of a sensor that this package's types know, typed for
+	 * `openContactless`. A group newer than this package is in `groupNames`
+	 * and `groups`, not here.
+	 */
+	grantableGroups<C extends PortCapability>(capability: C): GroupsOf<C>[];
+	/** The served metric ids of a sensor that this package's types know. */
+	grantableMetrics<C extends PortCapability>(capability: C): MetricIdsFor<C>[];
 }
 
 export type DiscoverReadingsOptions = LoadCatalogOptions;
@@ -40,7 +56,7 @@ export type DiscoverReadingsOptions = LoadCatalogOptions;
  * if (readings.has("heart_rate")) { ... }
  * await openContactless(app.devices, {
  *   capability: "camera",
- *   groups: readings.groupNames("camera"),
+ *   groups: readings.grantableGroups("camera"),
  * });
  * ```
  */
@@ -76,5 +92,23 @@ export async function discoverReadings(
 					.filter((f) => f.capability === capability)
 					.map((f) => f.group),
 			]),
+		grantableGroups: <C extends PortCapability>(capability: C) =>
+			unique([
+				...metrics
+					.filter((m) => m.capability === capability)
+					.map((m) => m.group),
+				...features
+					.filter((f) => f.capability === capability)
+					.map((f) => f.group),
+			]).filter(
+				(g) => isContactlessGroup(g) && capabilityOf(g) === capability,
+			) as GroupsOf<C>[],
+		grantableMetrics: <C extends PortCapability>(capability: C) =>
+			unique(
+				metrics
+					.filter((m) => m.capability === capability)
+					.map((m) => m.id)
+					.filter((id) => metricInfo(id)?.capability === capability),
+			) as MetricIdsFor<C>[],
 	};
 }
